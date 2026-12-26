@@ -285,12 +285,15 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 .model b { font-size: 15px; font-weight: 900; }
 .model span.meta { display: block; font-size: 11px; color: var(--ink-soft); }
 .model .size { margin-left: auto; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.model .tag.soft { background: var(--accent); }
 .model .tag { font-size: 10px; font-weight: 900; background: var(--teal); color: #fff; border-radius: 999px; padding: 1px 7px; margin-left: 6px; vertical-align: 2px; }
 
 .progress { display: grid; gap: 5px; margin-bottom: 14px; font-size: 11px; color: var(--ink-soft); }
 .progress .bar { height: 10px; border-radius: 999px; background: var(--paper-2); border: 2px solid var(--ink); overflow: hidden; }
 .progress .bar i { display: block; height: 100%; width: 0%; background: var(--accent); transition: width .3s; }
-.progress span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.progress span { line-height: 1.5; }
+.progress .bar.busy i { background: repeating-linear-gradient(-45deg, var(--accent) 0 10px, #FF9479 10px 20px); background-size: 28px 100%; animation: stripes .7s linear infinite; }
+@keyframes stripes { to { background-position: 28px 0; } }
 
 .field-label { display: block; font-size: 12px; font-weight: 700; color: var(--ink-soft); margin: 4px 0 6px; }
 #result-prompt {

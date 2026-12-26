@@ -20,7 +20,7 @@ const busy = new Set();
 const flags = { deepened: false, related: false, crystallized: false, nudged: false };
 
 const SIZE = { seed: 84, child: 70, fusion: 100 };
-const STORE = { scene: 'kikkake.scene.v1', model: 'kikkake.model', seen: 'kikkake.seen' };
+const STORE = { scene: 'kikkake.scene.v1', model: 'kikkake.model.v2', seen: 'kikkake.seen' };
 
 let seq = 0;
 const newId = (p) => `${p}${Date.now().toString(36)}${(seq++).toString(36)}`;
@@ -765,32 +765,61 @@ function toast(msg) {
 
 const coarse = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 700;
 let gpu = { ok: false };
-let selectedModel = localStorage.getItem(STORE.model);
-if (!modelByKey(selectedModel)) selectedModel = coarse ? 'light' : 'rich';
+let builtin = 'unavailable'; // ブラウザ内蔵AIの状態
+let selectedModel = null;
+
+const usable = (m) => !!m && (m.kind === 'builtin' ? builtin !== 'unavailable' : gpu.ok);
+/** いちばん早く使える頭脳を選ぶ: 内蔵AI（ダウンロード不要）→ ダウンロード型 */
+function defaultModel() {
+  if (builtin === 'available') return 'builtin';
+  if (gpu.ok) return coarse ? 'light' : 'standard';
+  return builtin !== 'unavailable' ? 'builtin' : null;
+}
+const fmtEta = (sec) => (sec == null ? '' : sec < 50 ? `あと約${Math.max(5, Math.round(sec / 5) * 5)}秒` : `あと約${Math.round(sec / 60)}分`);
+
+function loadingText(st) {
+  const pct = Math.round((st.progress || 0) * 100);
+  if (st.phase === 'download') {
+    if (st.kind === 'builtin') return `ブラウザがAIをダウンロード中… ${pct}%（初回だけ。このまま遊べます）`;
+    const mb = st.totalMB ? `${st.loadedMB} / ${st.totalMB}MB` : `${pct}%`;
+    return `ダウンロード中… ${mb}${st.eta != null ? `・${fmtEta(st.eta)}` : ''}（初回だけ。このまま遊べます）`;
+  }
+  if (st.phase === 'warmup') return 'AIを起こしています…（10〜20秒ほど）';
+  if (st.phase === 'init') return 'もうすぐ使えます…';
+  return '準備しています…';
+}
 
 function renderModels() {
   const list = $('#model-list');
-  list.innerHTML = MODELS.map((m) => `
+  const options = MODELS.filter(usable);
+  list.innerHTML = options.map((m) => {
+    const size = m.kind === 'builtin' && builtin !== 'available' ? '初回のみ準備' : m.size;
+    const tag = brain.modelKey === m.key ? '<span class="tag">使用中</span>' : m.key === defaultModel() ? '<span class="tag soft">おすすめ</span>' : '';
+    return `
     <button class="model" type="button" role="radio" aria-checked="${m.key === selectedModel}" data-key="${m.key}">
       <i class="radio"></i>
-      <span><b>${esc(m.label)}</b>${brain.modelKey === m.key ? '<span class="tag">使用中</span>' : ''}<span class="meta">${esc(m.note)}</span></span>
-      <span class="size">${esc(m.size)}</span>
-    </button>`).join('');
+      <span><b>${esc(m.label)}</b>${tag}<span class="meta">${esc(m.note)}</span></span>
+      <span class="size">${esc(size)}</span>
+    </button>`;
+  }).join('');
   const st = brain.status;
   const warn = $('#ai-warning');
-  warn.hidden = gpu.ok && st.state !== 'error';
-  if (!gpu.ok) warn.textContent = 'このブラウザはWebGPUに対応していないため、ブラウザ内AIは使えません。「たねモード」（あらかじめ用意した連想のたね）で遊べます。最新のChrome・Edge・Safariでお試しください。';
-  else if (st.state === 'error') warn.textContent = `読み込みに失敗しました。通信環境や空き容量を確認するか、軽いモデルでお試しください。（${st.message}）`;
+  warn.hidden = options.length > 0 && st.state !== 'error';
+  if (!options.length) warn.textContent = 'このブラウザでは端末内のAIを使えません（WebGPU・ブラウザ内蔵AIのどちらにも非対応）。「たねモード」（あらかじめ用意した連想のたね）で遊べます。最新のChrome・Edge・Safariでお試しください。';
+  else if (st.state === 'error') warn.textContent = `読み込みに失敗しました。通信環境や空き容量を確認するか、別の種類でお試しください。（${st.message}）`;
+  const sel = modelByKey(selectedModel);
+  const inUse = st.state === 'ready' && brain.modelKey === selectedModel;
   const loadBtn = $('#ai-load');
-  loadBtn.disabled = !gpu.ok || st.state === 'loading' || (st.state === 'ready' && brain.modelKey === selectedModel);
-  loadBtn.textContent = st.state === 'loading' ? '読み込み中…' : (st.state === 'ready' && brain.modelKey === selectedModel) ? 'このモデルを使用中' : 'このモデルを読み込む';
-  $('#ai-off').hidden = st.state !== 'ready';
+  loadBtn.disabled = !usable(sel) || st.state === 'loading' || inUse;
+  loadBtn.textContent = st.state === 'loading' ? '準備中…' : inUse ? '使用中です' : sel?.kind === 'builtin' && builtin === 'available' ? 'このAIを使う' : 'このAIを読み込む';
+  $('#ai-off').hidden = st.state !== 'ready' && st.state !== 'loading';
   const prog = $('#ai-progress');
   prog.hidden = st.state !== 'loading';
   if (st.state === 'loading') {
-    prog.querySelector('i').style.width = `${Math.round((st.progress || 0) * 100)}%`;
-    const pct = Math.round((st.progress || 0) * 100);
-    prog.querySelector('span').textContent = pct < 100 ? `モデルを準備中… ${pct}%（初回だけ時間がかかります。このまま遊べます）` : 'もうすぐ使えます…';
+    const bar = prog.querySelector('.bar');
+    bar.classList.toggle('busy', st.phase !== 'download');
+    bar.querySelector('i').style.width = st.phase === 'download' ? `${Math.round((st.progress || 0) * 100)}%` : '100%';
+    prog.querySelector('span').textContent = loadingText(st);
   }
 }
 
@@ -809,20 +838,21 @@ function startLoad(key) {
 
 brain.onStatus = (st) => {
   const chip = $('#ai-chip');
+  const was = chip.dataset.state;
   chip.dataset.state = st.state;
   $('#ai-chip-text').textContent =
-    st.state === 'loading' ? `AI準備中 ${Math.round((st.progress || 0) * 100)}%`
+    st.state === 'loading' ? (st.phase === 'download' ? `AI準備中 ${Math.round((st.progress || 0) * 100)}%${st.eta != null ? `・${fmtEta(st.eta)}` : ''}` : 'AI起動中…')
     : st.state === 'ready' ? `AI：${st.label}`
     : st.state === 'error' ? 'AI読み込み失敗'
     : 'たねモード';
-  if (st.state === 'ready') toast('ブラウザ内AIの準備ができました');
+  if (st.state === 'ready' && was !== 'ready') toast(st.kind === 'builtin' ? 'ブラウザ内蔵AIの準備ができました' : 'ブラウザ内AIの準備ができました');
   if (st.state === 'error') toast('AIを読み込めませんでした。たねモードで続けられます');
   if (!$('#ai-sheet').hidden) renderModels();
 };
 
 $('#ai-chip').addEventListener('click', () => { renderModels(); openOverlay('#ai-sheet'); });
 $('#ai-load').addEventListener('click', () => { startLoad(selectedModel); renderModels(); });
-$('#ai-off').addEventListener('click', async () => { localStorage.removeItem(STORE.model); await brain.unload(); renderModels(); });
+$('#ai-off').addEventListener('click', async () => { localStorage.setItem(STORE.model, 'off'); await brain.unload(); renderModels(); });
 $('#help-btn').addEventListener('click', () => openOverlay('#intro'));
 $('#fit-btn').addEventListener('click', fitView);
 $('#undo-btn').addEventListener('click', undo);
@@ -835,7 +865,7 @@ $('#intro-seed').addEventListener('click', () => closeOverlay($('#intro')));
 $('#intro-models').addEventListener('click', () => { closeOverlay($('#intro')); renderModels(); openOverlay('#ai-sheet'); });
 $('#intro-ai').addEventListener('click', () => {
   closeOverlay($('#intro'));
-  if (brain.status.state === 'ready' || brain.status.state === 'loading') return;
+  if (brain.status.state === 'ready' || brain.status.state === 'loading' || !selectedModel) return;
   startLoad(selectedModel);
 });
 
@@ -847,19 +877,31 @@ async function boot() {
   // 前回と画面サイズが違って見切れているときは、全体が入るように合わせる
   const seenNodes = state.nodes.filter((n) => { const p = toScreen(n); return p.x > 30 && p.x < innerWidth - 30 && p.y > 60 && p.y < innerHeight - 110; });
   if (state.nodes.length && seenNodes.length < state.nodes.length * 0.6) fitView();
-  gpu = await Brain.gpu();
+  [gpu, builtin] = await Promise.all([Brain.gpu(), Brain.builtin()]);
+  const saved = localStorage.getItem(STORE.model); // 'off' = たねモードを選んだ
+  selectedModel = usable(modelByKey(saved)) ? saved : defaultModel();
   const def = modelByKey(selectedModel);
   const introAi = $('#intro-ai');
-  if (gpu.ok) {
-    $('#intro-ai-size').textContent = `${def.label}・${def.size}・Wi‑Fi推奨`;
-  } else {
+  if (!def) {
     introAi.disabled = true;
     introAi.firstChild.textContent = 'このブラウザではAIを読み込めません';
-    $('#intro-ai-size').textContent = 'WebGPU非対応のため「たねモード」で遊べます';
+    $('#intro-ai-size').textContent = '「たねモード」で遊べます';
+  } else if (def.kind === 'builtin' && builtin === 'available') {
+    introAi.firstChild.textContent = 'このまま始める';
+    $('#intro-ai-size').textContent = 'ブラウザ内蔵AIですぐ使えます（ダウンロード不要）';
+    $('#intro-seed').hidden = true;
+  } else if (def.kind === 'builtin') {
+    introAi.firstChild.textContent = 'ブラウザ内蔵AIを準備して始める';
+    $('#intro-ai-size').textContent = '初回だけブラウザがAIをダウンロードします';
+  } else {
+    $('#intro-ai-size').textContent = `${def.label}・${def.size}・Wi‑Fi推奨`;
   }
-  const seen = localStorage.getItem(STORE.seen);
-  if (!seen) { localStorage.setItem(STORE.seen, '1'); openOverlay('#intro'); }
-  else if (gpu.ok && modelByKey(localStorage.getItem(STORE.model))) brain.load(selectedModel); // 2回目以降はキャッシュから自動で
+  // すぐ使えるものは聞かずに起動する: 前回選んだもの（キャッシュ済み）か、ダウンロード不要の内蔵AI
+  if (saved !== 'off') {
+    if (usable(modelByKey(saved))) brain.load(saved);
+    else if (builtin === 'available') brain.load('builtin');
+  }
+  if (!localStorage.getItem(STORE.seen)) { localStorage.setItem(STORE.seen, '1'); openOverlay('#intro'); }
 }
 boot();
 

@@ -1,12 +1,25 @@
-// Brain: ブラウザ内LLM (WebLLM / WebGPU) と、AIなしの「たねモード」を同じ窓口で扱う
+// Brain: 連想を生む窓口。3つの頭脳を同じインターフェースで扱う
+//   builtin : ブラウザ内蔵AI (Chrome などの Prompt API)。ダウンロード不要でいちばん早い
+//   webllm  : WebLLM (WebGPU) でモデルをダウンロードして端末上で実行
+//   seed    : AIなしの「たねモード」（内蔵の連想辞書）
 import { seedSpawn, seedDeepen, seedFuse, emojiFor, pick, RELATIONS } from './seeds.js';
 
 const WEBLLM_URL = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm';
+const PARALLEL = 10; // モデルのダウンロード並列数（WebLLM標準の4より回線を使い切れる）
+const LANGS = { expectedInputs: [{ type: 'text', languages: ['ja'] }], expectedOutputs: [{ type: 'text', languages: ['ja'] }] };
 
-// 実機で比べて選んだ2つ。f16: shader-f16 対応GPU向け / f32: 非対応GPU向けの代替
+// WebLLMの標準リストにない、日本語特化の小型モデル（Sakana AI / Apache-2.0）
+const TINY_SWALLOW = 'TinySwallow-1.5B-Instruct-q4f32_1-MLC';
+const CUSTOM_MODELS = [
+  { model: 'https://huggingface.co/SakanaAI/TinySwallow-1.5B-Instruct-q4f32_1-MLC', model_id: TINY_SWALLOW, libOf: 'Qwen2.5-1.5B-Instruct-q4f32_1-MLC', low_resource_required: true, vram_required_MB: 1888.97, overrides: { context_window_size: 4096 } },
+];
+
+// 実機で比べて選んだもの。f16: shader-f16 対応GPU向け / f32: 非対応GPU向けの代替
 export const MODELS = [
-  { key: 'light', label: 'かるい', size: '約600MB', note: 'スマホ向け。たまに言葉が崩れます', f16: 'gemma3-1b-it-q4f16_1-MLC', f32: 'Qwen2.5-1.5B-Instruct-q4f32_1-MLC' },
-  { key: 'rich', label: 'しっかり', size: '約1.5GB', note: 'おすすめ。日本語が得意（PC向け）', f16: 'gemma-2-2b-jpn-it-q4f16_1-MLC', f32: 'gemma-2-2b-jpn-it-q4f32_1-MLC' },
+  { key: 'builtin', kind: 'builtin', label: 'ブラウザ内蔵', size: 'ダウンロード不要', note: 'いちばん早い。ブラウザに入っているAIを使います' },
+  { key: 'light', kind: 'webllm', label: 'かるい', size: '約600MB', note: 'スマホ向け。たまに言葉が崩れます', f16: 'gemma3-1b-it-q4f16_1-MLC', f32: TINY_SWALLOW },
+  { key: 'standard', kind: 'webllm', label: 'ふつう', size: '約870MB', note: '日本語が自然', f16: TINY_SWALLOW, f32: TINY_SWALLOW },
+  { key: 'rich', kind: 'webllm', label: 'しっかり', size: '約1.5GB', note: '形式がいちばん安定。そのぶん時間がかかります', f16: 'gemma-2-2b-jpn-it-q4f16_1-MLC', f32: 'gemma-2-2b-jpn-it-q4f32_1-MLC' },
 ];
 export const modelByKey = (key) => MODELS.find((m) => m.key === key);
 
@@ -140,9 +153,13 @@ ${RULES}
 export class Brain {
   constructor() {
     this.mode = 'seed'; // 'seed' | 'llm'
-    this.engine = null;
+    this.kind = null; // 'builtin' | 'webllm'
+    this.engine = null; // WebLLM
+    this.root = null; // 内蔵AIを起こしたままにしておくセッション
+    this.sessions = new Map(); // 内蔵AI: お手本つきセッション（タスクごと）
     this.modelId = null;
     this.modelKey = null;
+    this.loadSeq = 0;
     this.queue = Promise.resolve();
     this.onStatus = () => {};
     this.status = { state: 'seed' }; // seed | loading | ready | error
@@ -159,42 +176,202 @@ export class Brain {
     }
   }
 
+  /** ブラウザ内蔵AIの状態: 'available' | 'downloadable' | 'downloading' | 'unavailable' */
+  static async builtin() {
+    try {
+      if (!('LanguageModel' in self)) return 'unavailable';
+      return await self.LanguageModel.availability(LANGS);
+    } catch {
+      return 'unavailable';
+    }
+  }
+
   _set(status) { this.status = status; this.onStatus(status); }
 
   async load(modelKey) {
-    const model = modelByKey(modelKey) || MODELS[1];
-    this._set({ state: 'loading', progress: 0, label: model.label });
+    const model = modelByKey(modelKey) || modelByKey('standard');
+    const seq = ++this.loadSeq;
+    const set = (extra) => { if (seq === this.loadSeq) this._set({ state: 'loading', label: model.label, kind: model.kind, ...extra }); };
+    set({ phase: 'start', progress: 0 });
     try {
-      const gpu = await Brain.gpu();
-      if (!gpu.ok) throw new Error('このブラウザではWebGPUが使えません');
-      const id = gpu.f16 ? model.f16 : model.f32;
-      const webllm = await import(/* @vite-ignore */ WEBLLM_URL);
-      if (this.engine) { try { await this.engine.unload(); } catch {} }
-      this.mode = 'seed';
-      this.engine = await webllm.CreateMLCEngine(id, {
-        initProgressCallback: (r) => this._set({ state: 'loading', progress: r.progress || 0, label: model.label, text: r.text }),
-      });
-      this.modelId = id;
+      await this._release();
+      if (model.kind === 'builtin') await this._loadBuiltin(set);
+      else await this._loadWebLLM(model, set);
+      if (seq !== this.loadSeq) return false;
       this.modelKey = model.key;
+      this.kind = model.kind;
       this.mode = 'llm';
-      this._set({ state: 'ready', label: model.label, modelId: id });
+      this._set({ state: 'ready', label: model.label, kind: model.kind, modelId: this.modelId });
       return true;
     } catch (e) {
+      if (seq !== this.loadSeq) return false;
       console.error('[kikkake] model load failed', e);
-      this.mode = 'seed';
-      this.engine = null;
+      await this._release();
       this._set({ state: 'error', message: String(e?.message || e) });
       return false;
     }
   }
 
   async unload() {
+    this.loadSeq++;
+    await this._release();
+    this._set({ state: 'seed' });
+  }
+
+  async _release() {
     this.mode = 'seed';
+    this.kind = null;
+    this.modelKey = null;
+    this.modelId = null;
     const e = this.engine;
     this.engine = null;
-    this.modelKey = null;
-    this._set({ state: 'seed' });
     if (e) { try { await e.unload(); } catch {} }
+    for (const s of [this.root, ...this.sessions.values()]) { try { s?.destroy(); } catch {} }
+    this.root = null;
+    this.sessions.clear();
+  }
+
+  // ---------- ブラウザ内蔵AI ----------
+  async _loadBuiltin(set) {
+    if (!('LanguageModel' in self)) throw new Error('このブラウザには内蔵AIがありません');
+    set({ phase: 'warmup' });
+    this.root = await self.LanguageModel.create({
+      ...LANGS,
+      monitor: (m) => m.addEventListener('downloadprogress', (e) => {
+        if (e.loaded > 0 && e.loaded < 1) set({ phase: 'download', progress: e.loaded });
+        else set({ phase: 'warmup' });
+      }),
+    });
+    this.modelId = 'builtin';
+  }
+
+  async _chatBuiltin(messages, { maxTokens, onText }) {
+    const shots = messages.slice(0, -1);
+    const key = shots.map((m) => m.content).join('\u0001');
+    let base = this.sessions.get(key);
+    if (!base) {
+      base = await self.LanguageModel.create({ ...LANGS, initialPrompts: shots });
+      this.sessions.set(key, base);
+    }
+    const session = await base.clone(); // 毎回まっさらな続きから
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 60000);
+    let text = '';
+    try {
+      for await (const chunk of session.promptStreaming(messages.at(-1).content, { signal: ac.signal })) {
+        text += chunk;
+        if ((onText && onText(cleanText(text)) === true) || text.length > maxTokens * 4) { ac.abort(); break; }
+      }
+    } catch (e) {
+      if (e?.name !== 'AbortError') throw e;
+    } finally {
+      clearTimeout(timer);
+      try { session.destroy(); } catch {}
+    }
+    return cleanText(text);
+  }
+
+  // ---------- WebLLM ----------
+  async _loadWebLLM(model, set) {
+    const gpu = await Brain.gpu();
+    if (!gpu.ok) throw new Error('このブラウザではWebGPUが使えません');
+    const id = gpu.f16 ? model.f16 : model.f32;
+    const webllm = await import(/* @vite-ignore */ WEBLLM_URL);
+    const prebuilt = webllm.prebuiltAppConfig;
+    const appConfig = {
+      ...prebuilt,
+      model_list: [
+        ...prebuilt.model_list,
+        ...CUSTOM_MODELS.map(({ libOf, ...m }) => ({ ...m, model_lib: prebuilt.model_list.find((x) => x.model_id === libOf).model_lib })),
+      ],
+    };
+    let prefetched = false;
+    try {
+      await this._prefetch(appConfig.model_list.find((m) => m.model_id === id), set);
+      prefetched = true;
+    } catch (e) {
+      console.warn('[kikkake] 並列ダウンロードに失敗。WebLLM標準の取得に切り替えます', e);
+    }
+    set({ phase: 'init', progress: 1 });
+    this.engine = await webllm.CreateMLCEngine(id, {
+      appConfig,
+      initProgressCallback: (r) => { if (!prefetched && r.progress < 1) set({ phase: 'download', progress: r.progress || 0 }); },
+    });
+    this.modelId = id;
+  }
+
+  /**
+   * モデルの重みを先にブラウザのキャッシュへ並列ダウンロードする。
+   * WebLLMと同じ保存先 (Cache API "webllm/model"、キーはURL) に入れるので、あとの読み込みはキャッシュから一瞬で終わる。
+   */
+  async _prefetch(rec, set) {
+    let base = rec.model.replace(/\/+$/, '');
+    base = /\/resolve\//.test(base) ? `${base}/` : `${base}/resolve/main/`;
+    const cache = await caches.open('webllm/model');
+    const manifestUrl = `${base}tensor-cache.json`;
+    let text;
+    const hit = await cache.match(manifestUrl);
+    if (hit) {
+      text = await hit.text();
+    } else {
+      let res = await fetch(manifestUrl);
+      if (!res.ok) res = await fetch(`${base}ndarray-cache.json`); // 古い配布形式の名前
+      if (!res.ok) throw new Error(`モデル情報を取得できません (${res.status})`);
+      text = await res.text();
+      await cache.put(manifestUrl, new Response(text, { headers: { 'content-type': 'application/json' } }));
+    }
+    const records = JSON.parse(text).records;
+    const total = records.reduce((sum, r) => sum + r.nbytes, 0);
+    const have = new Set((await cache.keys()).map((r) => r.url));
+    const todo = records.filter((r) => !have.has(base + r.dataPath)).sort((x, y) => y.nbytes - x.nbytes);
+    if (!todo.length) return;
+    let loaded = total - todo.reduce((sum, r) => sum + r.nbytes, 0);
+
+    // 直近10秒の速度から残り時間を見積もる
+    const samples = [{ t: performance.now(), b: loaded }];
+    let lastReport = 0;
+    const report = (force) => {
+      const now = performance.now();
+      if (!force && now - lastReport < 250) return;
+      lastReport = now;
+      samples.push({ t: now, b: loaded });
+      while (samples.length > 2 && now - samples[0].t > 10000) samples.shift();
+      const dt = (now - samples[0].t) / 1000;
+      const speed = dt > 2 ? (loaded - samples[0].b) / dt : 0;
+      set({ phase: 'download', progress: loaded / total, loadedMB: Math.round(loaded / 1e6), totalMB: Math.round(total / 1e6), eta: speed > 0 ? Math.round((total - loaded) / speed) : null });
+    };
+    report(true);
+
+    const fetchOne = async (r) => {
+      const url = base + r.dataPath;
+      for (let attempt = 0; ; attempt++) {
+        let got = 0;
+        try {
+          const res = await fetch(url);
+          if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+          const reader = res.body.getReader();
+          const chunks = [];
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            got += value.byteLength;
+            loaded += value.byteLength;
+            report(false);
+          }
+          await cache.put(url, new Response(new Blob(chunks), { headers: { 'content-type': 'application/octet-stream', 'content-length': String(got) } }));
+          return;
+        } catch (e) {
+          loaded -= got;
+          if (attempt >= 2) throw e;
+          await delay(800 * (attempt + 1));
+        }
+      }
+    };
+    let next = 0;
+    const worker = async () => { while (next < todo.length) await fetchOne(todo[next++]); };
+    await Promise.all(Array.from({ length: Math.min(PARALLEL, todo.length) }, worker));
+    report(true);
   }
 
   /** LLM呼び出しを直列化する */
@@ -205,11 +382,12 @@ export class Brain {
   }
 
   /**
-   * @param {{role:string, content:string}[]} messages
+   * @param {{role:string, content:string}[]} messages 最後の1件が今回の入力、それより前はお手本
    * @param {{maxTokens?:number, temperature?:number, onText?:(text:string)=>boolean|void}} opts
    *   onText が true を返したら生成を打ち切る
    */
   async _chat(messages, { maxTokens = 80, temperature = 0.8, topP = 0.92, onText } = {}) {
+    if (this.kind === 'builtin') return this._chatBuiltin(messages, { maxTokens, onText });
     const engine = this.engine;
     if (!engine) throw new Error('no engine');
     const req = {

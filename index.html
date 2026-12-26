@@ -87,7 +87,7 @@
         </li>
       </ul>
       <div class="intro-actions">
-        <button id="intro-ai" class="primary" type="button">ブラウザ内AIを読み込んで始める<small id="intro-ai-size">しっかり・約1.5GB・Wi‑Fi推奨</small></button>
+        <button id="intro-ai" class="primary" type="button">ブラウザ内AIを読み込んで始める<small id="intro-ai-size">ふつう・約870MB・Wi‑Fi推奨</small></button>
         <button id="intro-seed" class="ghost" type="button">まずはAIなしで試す</button>
       </div>
       <p class="fine">AIはあなたのブラウザの中だけで動きます。描いた内容はどこにも送信されません。<button id="intro-models" class="link" type="button">モデルを選ぶ</button></p>
@@ -98,13 +98,13 @@
   <section id="ai-sheet" class="overlay" hidden>
     <div class="card" role="dialog" aria-modal="true" aria-labelledby="ai-title">
       <button class="close-btn" type="button" data-close aria-label="閉じる">×</button>
-      <h2 id="ai-title">ブラウザ内AI</h2>
-      <p class="lead small">モデルを一度ダウンロードすると、あとは通信なしで端末の中だけで動きます。読み込み中も「たねモード」で遊べます。</p>
+      <h2 id="ai-title">AIの種類</h2>
+      <p class="lead small">AIはすべて端末の中で動きます。ブラウザ内蔵AIが使えるときはダウンロード不要、それ以外はモデルを最初の一度だけダウンロードします。準備中も「たねモード」で遊べます。</p>
       <div id="ai-warning" class="warning" hidden></div>
       <div id="model-list" class="model-list" role="radiogroup" aria-label="モデル"></div>
       <div id="ai-progress" class="progress" hidden><div class="bar"><i></i></div><span></span></div>
       <div class="intro-actions">
-        <button id="ai-load" class="primary" type="button">このモデルを読み込む</button>
+        <button id="ai-load" class="primary" type="button">このAIを読み込む</button>
         <button id="ai-off" class="ghost" type="button" hidden>AIを使わない（たねモード）</button>
       </div>
     </div>
