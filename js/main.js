@@ -1,5 +1,5 @@
 // キッカケ: なぞる・タップ・囲む・つなぐ で連想を育てるキャンバス
-import { Brain, MODELS } from './brain.js';
+import { Brain, MODELS, modelByKey } from './brain.js';
 import { moodFromStroke, pickDomain } from './seeds.js';
 
 const $ = (s) => document.querySelector(s);
@@ -245,7 +245,11 @@ function linkGeom(a, b) {
   const dx = b.x - a.x, dy = b.y - a.y;
   const len = Math.hypot(dx, dy) || 1;
   const others = state.nodes.filter((n) => n !== a && n !== b);
-  const clear = (p, list) => list.reduce((m, n) => Math.min(m, dist(p, n) - SIZE[n.kind] / 2), 999);
+  // ノード本体と、その下の名前ラベルの両方を避ける
+  const clear = (p, list) => list.reduce((m, n) => {
+    const r = SIZE[n.kind] / 2;
+    return Math.min(m, dist(p, n) - r, Math.hypot((p.x - n.x) * 0.6, p.y - (n.y + r + 14)) - 14);
+  }, 999);
   const at = (c, t) => ({
     x: (1 - t) * (1 - t) * a.x + 2 * (1 - t) * t * c.x + t * t * b.x,
     y: (1 - t) * (1 - t) * a.y + 2 * (1 - t) * t * c.y + t * t * b.y,
@@ -761,7 +765,8 @@ function toast(msg) {
 
 const coarse = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 700;
 let gpu = { ok: false };
-let selectedModel = localStorage.getItem(STORE.model) || (coarse ? 'light' : 'standard');
+let selectedModel = localStorage.getItem(STORE.model);
+if (!modelByKey(selectedModel)) selectedModel = coarse ? 'light' : 'rich';
 
 function renderModels() {
   const list = $('#model-list');
@@ -843,7 +848,7 @@ async function boot() {
   const seenNodes = state.nodes.filter((n) => { const p = toScreen(n); return p.x > 30 && p.x < innerWidth - 30 && p.y > 60 && p.y < innerHeight - 110; });
   if (state.nodes.length && seenNodes.length < state.nodes.length * 0.6) fitView();
   gpu = await Brain.gpu();
-  const def = MODELS.find((m) => m.key === selectedModel) || MODELS[1];
+  const def = modelByKey(selectedModel);
   const introAi = $('#intro-ai');
   if (gpu.ok) {
     $('#intro-ai-size').textContent = `${def.label}・${def.size}・Wi‑Fi推奨`;
@@ -854,7 +859,7 @@ async function boot() {
   }
   const seen = localStorage.getItem(STORE.seen);
   if (!seen) { localStorage.setItem(STORE.seen, '1'); openOverlay('#intro'); }
-  else if (gpu.ok && localStorage.getItem(STORE.model)) brain.load(selectedModel); // 2回目以降はキャッシュから自動で
+  else if (gpu.ok && modelByKey(localStorage.getItem(STORE.model))) brain.load(selectedModel); // 2回目以降はキャッシュから自動で
 }
 boot();
 

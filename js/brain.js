@@ -3,12 +3,12 @@ import { seedSpawn, seedDeepen, seedFuse, emojiFor, pick, RELATIONS } from './se
 
 const WEBLLM_URL = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm';
 
-// f16: shader-f16 対応GPU向け / f32: 非対応GPU向けの代替
+// 実機で比べて選んだ2つ。f16: shader-f16 対応GPU向け / f32: 非対応GPU向けの代替
 export const MODELS = [
-  { key: 'light', label: 'かるい', size: '約450MB', note: 'スマホでも動きやすい', f16: 'Qwen3.5-0.8B-q4f16_1-MLC', f32: 'Qwen3.5-0.8B-q4f32_1-MLC' },
-  { key: 'standard', label: 'ふつう', size: '約880MB', note: 'おすすめ', f16: 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC', f32: 'Qwen2.5-1.5B-Instruct-q4f32_1-MLC' },
-  { key: 'rich', label: 'しっかり', size: '約1.5GB', note: '日本語が得意・PC向け', f16: 'gemma-2-2b-jpn-it-q4f16_1-MLC', f32: 'gemma-2-2b-jpn-it-q4f32_1-MLC' },
+  { key: 'light', label: 'かるい', size: '約600MB', note: 'スマホ向け。たまに言葉が崩れます', f16: 'gemma3-1b-it-q4f16_1-MLC', f32: 'Qwen2.5-1.5B-Instruct-q4f32_1-MLC' },
+  { key: 'rich', label: 'しっかり', size: '約1.5GB', note: 'おすすめ。日本語が得意（PC向け）', f16: 'gemma-2-2b-jpn-it-q4f16_1-MLC', f32: 'gemma-2-2b-jpn-it-q4f32_1-MLC' },
 ];
+export const modelByKey = (key) => MODELS.find((m) => m.key === key);
 
 const EMOJI_RE = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|\p{Emoji_Modifier})*/u;
 const norm = (s) => s.replace(/[\s　・、。]/g, '');
@@ -58,65 +58,83 @@ function parseItem(line) {
 
 const RULES = `ルール:
 - 1行に1つ、「絵文字 名前」の形式で書く
-- 名前は日本語で10文字以内
+- 名前は必ず日本語の名詞で、10文字以内（英語は使わない）
 - 説明・番号・前置きは書かない`;
 
+// 小さなモデルでも形式が安定するよう、会話形式でお手本を見せる（few-shot）
+const chat = (...turns) => turns.map((content, i) => ({ role: i % 2 ? 'assistant' : 'user', content }));
+
+// お手本に出した言葉は、そのまま返ってきても採用しない
+const SHOT_WORDS = ['風鈴', 'スイカ割り', '花火大会', 'ランドセル', '放課後の教室', '弾き語りライブ', '夜のプレイリスト', 'ピアノの練習', 'スパイスカレー作り', 'キャンプのカレー', 'カレー屋めぐり'];
+
 export const PROMPTS = {
-  spawn: ({ mood, domain, avoid, n }) => `あなたは連想ゲームの達人です。お題から思い浮かぶ、絵に描けるような具体的なモノ・場所・できごとを${n}つ挙げてください。
+  spawn: ({ mood, domain, avoid, n }) => chat(
+    `連想ゲームです。お題とジャンルから思い浮かぶ、絵に描ける具体的なモノ・場所・できごとを答えてください。
 
 ${RULES}
 
-例（お題が「夏・にぎやか」の場合）:
-🎐 風鈴
-🍉 スイカ割り
+お題: にぎやか・あそび心
+ジャンル: 夏
+3つ`,
+    '🎐 風鈴\n🍉 スイカ割り\n🎆 花火大会',
+    'お題: ふりかえる・なつかしさ\nジャンル: 学校\n2つ',
+    '🎒 ランドセル\n🏫 放課後の教室',
+    `お題: ${mood}\nジャンル: ${domain}${avoid.length ? `\n使わない言葉: ${avoid.join('、')}` : ''}\n${n}つ`,
+  ),
 
-お題: ${mood}
-ジャンル: ${domain}${avoid.length ? `\n使わない言葉: ${avoid.join('、')}` : ''}
-
-${n}つ:`,
-
-  deepen: ({ name, lineage, avoid, n }) => `「${name}」をもっと具体的にします。「${name}」の具体的な種類・場面・楽しみ方を${n}つ挙げてください。
+  deepen: ({ name, lineage, avoid, n }) => chat(
+    `言葉をもっと具体的にするゲームです。言われたものの、具体的な種類・場面・楽しみ方を答えてください。
 
 ${RULES}
 
-例（「音楽」の場合）:
-🎸 弾き語りライブ
-🎧 夜のプレイリスト
-${lineage.length ? `\nここまでの流れ: ${lineage.join(' → ')} → ${name}` : ''}${avoid.length ? `\n使わない言葉: ${avoid.join('、')}` : ''}
+「音楽」を具体的に3つ`,
+    '🎸 弾き語りライブ\n🎧 夜のプレイリスト\n🎹 ピアノの練習',
+    '「カレー」を具体的に3つ',
+    '🍛 スパイスカレー作り\n🏕️ キャンプのカレー\n🥄 カレー屋めぐり',
+    `「${name}」を具体的に${n}つ${lineage.length ? `\n（${lineage.join(' → ')} → ${name} という流れ）` : ''}${avoid.length ? `\n使わない言葉: ${avoid.join('、')}` : ''}`,
+  ),
 
-「${name}」を具体的にしたもの${n}つ:`,
-
-  fuse: ({ names }) => `次のものを全部組み合わせて、新しくてワクワクするアイデアを1つ考えてください。
+  fuse: ({ names }) => chat(
+    `いくつかのものを全部組み合わせて、新しくてワクワクするアイデアを1つ考えるゲームです。
 
 出力は1行だけ、「絵文字 アイデア名｜ひとこと説明」の形式。アイデア名は12文字以内、説明は30文字以内。
 
-例（「コーヒー」と「星空」の場合）:
-☕ 星見カフェ｜星を眺めながら一杯を楽しむ夜だけのカフェ
+「コーヒー」と「星空」`,
+    '☕ 星見カフェ｜星を眺めながら一杯を楽しむ夜だけのカフェ',
+    '「ねこ」と「図書館」と「雨の日」',
+    '🐈 ねこ司書の雨宿り｜雨の日だけ開く、ねこが本を選んでくれる図書館',
+    names.map((x) => `「${x}」`).join('と'),
+  ),
 
-組み合わせるもの: ${names.map((x) => `「${x}」`).join('と')}
-アイデア:`,
+  relate: ({ a, b }) => chat(
+    `2つのものをつなぐ関係を、15文字以内の短い一言で答えるゲームです。出力はその一言だけ。
 
-  relate: ({ a, b }) => `2つのものをつなぐ関係を、15文字以内の短い一言で答えてください。出力はその一言だけ。
+「コーヒー」と「本」`,
+    '読書のおとも',
+    '「海」と「ギター」',
+    '波音とセッション',
+    '「ねこ」と「こたつ」',
+    '冬の特等席',
+    `「${a}」と「${b}」`,
+  ),
 
-例: 「コーヒー」と「本」 → 読書のおとも
-例: 「海」と「ギター」 → 波音とセッション
+  crystallize: ({ summary }) => chat(
+    `ある人が頭に浮かべたイメージの断片から、その人がAIアシスタントと一緒にやってみると楽しそうなことを1つ提案してください。
 
-「${a}」と「${b}」 →`,
-
-  crystallize: ({ summary }) => `ある人が頭に浮かべたイメージの断片があります。この人がAIアシスタントと一緒にやってみると楽しそうなことを1つ提案してください。
-
-出力形式（2行だけ）:
+出力は2行だけ。
 1行目: タイトル（20文字以内）
 2行目: 「〜したいです。」で終わる、やりたいことの説明（80文字以内）
 
-例:
-週末の星見カフェ計画
-星空の下でコーヒーを楽しむ小さなイベントを、友だちと開く計画を立てたいです。
-
 イメージの断片:
-${summary}
+【いま頭に浮かんでいるイメージ】
+・コーヒー（→ ハンドドリップ）
+・星空
 
-提案:`,
+【組み合わせて生まれたアイデア】
+・コーヒー × 星空 → 星見カフェ：星を眺めながら一杯を楽しむ夜だけのカフェ`,
+    '週末の星見カフェ計画\n星空の下でコーヒーを楽しむ小さなイベントを、友だちと開く計画を立てたいです。',
+    `イメージの断片:\n${summary}`,
+  ),
 };
 
 export class Brain {
@@ -144,7 +162,7 @@ export class Brain {
   _set(status) { this.status = status; this.onStatus(status); }
 
   async load(modelKey) {
-    const model = MODELS.find((m) => m.key === modelKey) || MODELS[1];
+    const model = modelByKey(modelKey) || MODELS[1];
     this._set({ state: 'loading', progress: 0, label: model.label });
     try {
       const gpu = await Brain.gpu();
@@ -187,15 +205,15 @@ export class Brain {
   }
 
   /**
-   * @param {string} prompt
+   * @param {{role:string, content:string}[]} messages
    * @param {{maxTokens?:number, temperature?:number, onText?:(text:string)=>boolean|void}} opts
    *   onText が true を返したら生成を打ち切る
    */
-  async _chat(prompt, { maxTokens = 80, temperature = 0.9, topP = 0.92, onText } = {}) {
+  async _chat(messages, { maxTokens = 80, temperature = 0.8, topP = 0.92, onText } = {}) {
     const engine = this.engine;
     if (!engine) throw new Error('no engine');
     const req = {
-      messages: [{ role: 'user', content: prompt }],
+      messages,
       stream: true,
       temperature,
       top_p: topP,
@@ -224,7 +242,7 @@ export class Brain {
 
   /** 行ごとにアイテムを取り出しながら最大n個まで受け取る */
   async _items(prompt, n, avoid, onItem, maxTokens) {
-    const taken = new Set(avoid.map(norm));
+    const taken = new Set([...avoid, ...SHOT_WORDS].map(norm));
     const got = [];
     let consumed = 0;
     const feed = (text, final) => {
