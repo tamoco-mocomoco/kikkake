@@ -2,7 +2,7 @@
 //   builtin : ブラウザ内蔵AI (Chrome などの Prompt API)。ダウンロード不要でいちばん早い
 //   webllm  : WebLLM (WebGPU) でモデルをダウンロードして端末上で実行
 //   seed    : AIなしの「たねモード」（内蔵の連想辞書）
-import { seedSpawn, seedDeepen, seedFuse, emojiFor, pick, RELATIONS } from './seeds.js';
+import { seedSpawn, seedDeepen, seedFuse, emojiFor, pick, RELATIONS } from './seeds.js?v=2';
 
 const WEBLLM_URL = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm';
 const PARALLEL = 10; // モデルのダウンロード並列数（WebLLM標準の4より回線を使い切れる）

@@ -54,6 +54,14 @@ python3 -m http.server 4173
 
 `http://localhost:4173` を開きます（ES Modules を使うため `file://` では動きません）。
 
+## 公開するとき
+
+GitHub Pages はファイルを10分キャッシュします。更新直後に新旧のファイルが混ざらないよう、プッシュ前にバージョン番号を上げてください。
+
+```bash
+tools/bump-version.sh
+```
+
 ## 動作環境
 
 - ブラウザ内蔵AI: Prompt API が日本語で使えるブラウザ（デスクトップ版 Chrome で確認）。
