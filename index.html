@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>キッカケ — なぞって見つける、AIへの最初のひとこと</title>
+  <meta name="description" content="画面をなぞると連想が生まれ、タップ・囲む・つなぐで育っていく。ブラウザの中だけで動くAIと一緒に、やってみたいことの「キッカケ」を見つけるキャンバス。">
+  <meta name="theme-color" content="#FBF6EC">
+  <meta property="og:title" content="キッカケ">
+  <meta property="og:description" content="なぞって見つける、AIへの最初のひとこと。">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23FF6B4A'/%3E%3Cpath d='M26 62 C40 30 58 74 76 38' fill='none' stroke='%23FBF6EC' stroke-width='9' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="stage" aria-label="キャンバス。なぞると連想が生まれます">
+    <div id="world">
+      <svg id="ink" width="1" height="1" aria-hidden="true"></svg>
+      <div id="nodes"></div>
+      <div id="labels"></div>
+    </div>
+    <svg id="trail" aria-hidden="true"></svg>
+    <div id="empty">
+      <svg viewBox="0 0 220 90" width="220" height="90" aria-hidden="true">
+        <path class="empty-stroke" d="M18 62 C60 10 96 84 130 44 S186 20 204 34" fill="none" stroke-width="7" stroke-linecap="round"/>
+        <circle class="empty-dot" r="11"/>
+      </svg>
+      <p>画面をスーッとなぞってみて</p>
+    </div>
+  </main>
+
+  <header id="top">
+    <h1 class="logo"><span class="logo-mark" aria-hidden="true"></span>キッカケ</h1>
+    <div class="top-actions">
+      <button id="ai-chip" class="chip" type="button" aria-label="AIの設定"><span class="chip-dot"></span><span id="ai-chip-text">たねモード</span></button>
+      <button id="fit-btn" class="icon-btn" type="button" aria-label="全体を表示" title="全体を表示">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+      </button>
+      <button id="help-btn" class="icon-btn" type="button" aria-label="あそびかた" title="あそびかた">?</button>
+    </div>
+  </header>
+
+  <div id="mood" aria-hidden="true"></div>
+  <p id="hint" aria-live="polite"></p>
+
+  <footer id="dock">
+    <button id="undo-btn" class="dock-btn" type="button" disabled>
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>
+      <span>もどす</span>
+    </button>
+    <button id="go-btn" class="go-btn" type="button" disabled>
+      <span class="go-spark" aria-hidden="true">✦</span>キッカケにする
+    </button>
+    <button id="reset-btn" class="dock-btn" type="button" disabled>
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+      <span>まっさら</span>
+    </button>
+  </footer>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <!-- はじめに / あそびかた -->
+  <section id="intro" class="overlay" hidden>
+    <div class="card intro-card" role="dialog" aria-modal="true" aria-labelledby="intro-title">
+      <button class="close-btn" type="button" data-close aria-label="閉じる">×</button>
+      <p class="eyebrow">なぞって見つける、AIへの最初のひとこと</p>
+      <h2 id="intro-title">キッカケ</h2>
+      <p class="lead">AIに何を聞けばいいか、思いつかなくて大丈夫。指を動かすだけで、連想がひろがっていきます。</p>
+      <ul class="moves">
+        <li>
+          <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M10 44 C24 14 38 52 54 22" class="mv-line"/><circle cx="54" cy="22" r="5" class="mv-dot"/></svg>
+          <div><b>なぞる</b><span>向きや速さから連想が生まれる</span></div>
+        </li>
+        <li>
+          <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="12" class="mv-fill"/><circle cx="32" cy="32" r="21" class="mv-ring"/></svg>
+          <div><b>タップ</b><span>気になるものを、もっと具体的に</span></div>
+        </li>
+        <li>
+          <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="24" cy="34" r="7" class="mv-fill"/><circle cx="41" cy="28" r="7" class="mv-fill"/><path d="M32 10 C52 8 60 26 54 40 C48 56 18 58 10 42 C4 28 14 12 32 10" class="mv-line"/></svg>
+          <div><b>囲む</b><span>まとめて、新しいアイデアにする</span></div>
+        </li>
+        <li>
+          <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M16 42 L48 22" class="mv-line"/><circle cx="16" cy="42" r="8" class="mv-fill"/><circle cx="48" cy="22" r="8" class="mv-fill"/></svg>
+          <div><b>つなぐ</b><span>線で結んで、関係を見つける</span></div>
+        </li>
+      </ul>
+      <div class="intro-actions">
+        <button id="intro-ai" class="primary" type="button">ブラウザ内AIを読み込んで始める<small id="intro-ai-size">ふつう・約880MB・Wi‑Fi推奨</small></button>
+        <button id="intro-seed" class="ghost" type="button">まずはAIなしで試す</button>
+      </div>
+      <p class="fine">AIはあなたのブラウザの中だけで動きます。描いた内容はどこにも送信されません。<button id="intro-models" class="link" type="button">モデルを選ぶ</button></p>
+    </div>
+  </section>
+
+  <!-- AI設定 -->
+  <section id="ai-sheet" class="overlay" hidden>
+    <div class="card" role="dialog" aria-modal="true" aria-labelledby="ai-title">
+      <button class="close-btn" type="button" data-close aria-label="閉じる">×</button>
+      <h2 id="ai-title">ブラウザ内AI</h2>
+      <p class="lead small">モデルを一度ダウンロードすると、あとは通信なしで端末の中だけで動きます。読み込み中も「たねモード」で遊べます。</p>
+      <div id="ai-warning" class="warning" hidden></div>
+      <div id="model-list" class="model-list" role="radiogroup" aria-label="モデル"></div>
+      <div id="ai-progress" class="progress" hidden><div class="bar"><i></i></div><span></span></div>
+      <div class="intro-actions">
+        <button id="ai-load" class="primary" type="button">このモデルを読み込む</button>
+        <button id="ai-off" class="ghost" type="button" hidden>AIを使わない（たねモード）</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 結果 -->
+  <section id="result" class="overlay bottom" hidden>
+    <div class="card result-card" role="dialog" aria-modal="true" aria-labelledby="result-title">
+      <button class="close-btn" type="button" data-close aria-label="閉じる">×</button>
+      <p class="eyebrow">あなたのキッカケ</p>
+      <h2 id="result-title">…</h2>
+      <label class="field-label" for="result-prompt">AIへの最初のひとこと（自由に書きかえてOK）</label>
+      <textarea id="result-prompt" rows="9" spellcheck="false"></textarea>
+      <div class="result-actions">
+        <button id="copy-btn" class="primary" type="button">コピーする</button>
+        <a id="open-claude" class="ghost" target="_blank" rel="noopener">Claudeで開く</a>
+        <a id="open-chatgpt" class="ghost" target="_blank" rel="noopener">ChatGPTで開く</a>
+        <button id="again-btn" class="link" type="button">別の案にする</button>
+      </div>
+    </div>
+  </section>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
