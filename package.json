@@ -1,0 +1,14 @@
+{
+  "name": "kikkake",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "なぞって見つける、AIへの最初のひとこと",
+  "scripts": {
+    "start": "node mcp/server.mjs --standalone",
+    "test": "node tools/check-lexicon.mjs && node tools/check-qr.mjs && node tools/mcp-test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

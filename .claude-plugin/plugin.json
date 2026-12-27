@@ -1,6 +1,6 @@
 {
   "name": "kikkake",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "なぞって連想を広げるキャンバス「キッカケ」に、あなたのAIを頭脳としてつなぐ。画面の操作にAIが答え、できたキッカケをそのまま会話にできる。",
   "author": {
     "name": "tamoco-mocomoco"

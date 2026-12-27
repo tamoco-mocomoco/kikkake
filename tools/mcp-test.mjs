@@ -148,6 +148,50 @@ async function main() {
   check('「つないだAIに渡す」が届く', ho.body.listening === true && got.text.includes('渡されたキッカケ') && got.text.includes('海を形にする') && got.text.includes('心が動いています'), got.text);
   check('AIの在席が画面に伝わる', events.join('').includes('"listening":true'));
   ctrl.abort();
+
+  console.log('■ スマホをつなぐ');
+  const hostEvents = [];
+  const hc = new AbortController();
+  const hes = await fetch(`${base(port)}/api/events?hid=host1`, { signal: hc.signal });
+  (async () => { try { for await (const c of hes.body) hostEvents.push(Buffer.from(c).toString()); } catch {} })();
+  const other = [];
+  const oc = new AbortController();
+  const oes = await fetch(`${base(port)}/api/events?hid=host2`, { signal: oc.signal });
+  (async () => { try { for await (const c of oes.body) other.push(Buffer.from(c).toString()); } catch {} })();
+  const padInfo = (await post(port, '/api/pad/open', { hid: 'host1' })).body;
+  const lan = new URL(padInfo.urls[0]);
+  const key = lan.searchParams.get('k');
+  const lanBase = `http://127.0.0.1:${lan.port}`;
+  check('窓口が開き、Wi‑FiのアドレスつきのURLが返る', padInfo.open && /^http:\/\/\d+\.\d+\.\d+\.\d+:\d+\/\?k=[0-9a-f]{12}$/.test(padInfo.urls[0]) && lan.port !== String(port), JSON.stringify(padInfo));
+  check('スマホ側に画面を配信', (await fetch(`${lanBase}/`).then((r) => r.text())).includes('キッカケ') && (await fetch(`${lanBase}/api/hello`).then((r) => r.json())).pad === true);
+  check('合言葉がなければ断る', (await fetch(`${lanBase}/api/pad/events?k=wrong`)).status === 403 && (await fetch(`${lanBase}/api/pad/events`)).status === 403);
+  const lanPost = (p, body, origin = lanBase) => fetch(`${lanBase}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  check('スマホからAI向けの窓口は使えない', (await lanPost(`/api/ask?k=${key}`, { kind: 'spawn', n: 3 })).status === 404 && (await lanPost(`/api/handoff?k=${key}`, { prompt: 'x' })).status === 404 && (await lanPost(`/api/pad/open?k=${key}`, {})).status === 404);
+  await post(port, '/api/pad/state', { hid: 'host1', snapshot: { nodes: [{ id: 'n1', name: '海' }], links: [], groups: [], theme: '' } });
+  const phone = [];
+  const pc = new AbortController();
+  const pes = await fetch(`${lanBase}/api/pad/events?k=${key}`, { signal: pc.signal });
+  (async () => { try { for await (const c of pes.body) phone.push(Buffer.from(c).toString()); } catch {} })();
+  await sleep(100);
+  const pid = phone.join('').match(/"id":"(p\d+)"/)?.[1];
+  check('スマホがつながると、番号と、いまの画面が届く', !!pid && phone.join('').includes('event: state') && phone.join('').includes('"name":"海"'), phone.join('|'));
+  check('親の画面に台数が伝わる', hostEvents.join('').includes('"phones":1'), hostEvents.join('|'));
+  const act = await lanPost(`/api/pad/act?k=${key}`, { id: pid, action: { type: 'undo' } });
+  await sleep(100);
+  check('スマホの操作は、親の画面にだけ届く', act.status === 200 && hostEvents.join('').includes('event: act') && hostEvents.join('').includes('"type":"undo"') && !other.join('').includes('event: act'), `${act.status} ${hostEvents.join('|')}`);
+  check('ほかのサイトからの操作は断る', (await lanPost(`/api/pad/act?k=${key}`, { id: pid, action: { type: 'undo' } }, 'https://evil.example')).status === 403);
+  await post(port, '/api/pad/state', { hid: 'host1', snapshot: { nodes: [{ id: 'n1', name: '海' }, { id: 'n2', name: '貝がら' }], links: [], groups: [], theme: '' } });
+  check('親でない画面からの内容は配らない', (await post(port, '/api/pad/state', { hid: 'host2', snapshot: { nodes: [{ id: 'x', name: 'にせもの' }] } })).status === 409);
+  await post(port, '/api/pad/reply', { to: pid, data: { type: 'toast', text: 'やあ' } });
+  await sleep(100);
+  check('画面の変化と、親からの返事がスマホに届く', phone.join('').includes('貝がら') && phone.join('').includes('event: reply') && !phone.join('').includes('にせもの') && phone.join('').includes('やあ'));
+  hc.abort();
+  await sleep(100);
+  check('親の画面が閉じていれば、そう伝える', (await lanPost(`/api/pad/act?k=${key}`, { id: pid, action: { type: 'undo' } })).status === 503);
+  const closed = (await post(port, '/api/pad/close', {})).body;
+  await sleep(100);
+  check('窓口を閉じられる', closed.open === false && await fetch(`${lanBase}/api/hello`).then(() => false, () => true));
+  pc.abort(); oc.abort();
   await ai.stop();
   check('入力が閉じたら終了する', ai.child.exitCode === 0, String(ai.child.exitCode));
 
@@ -169,6 +213,17 @@ async function main() {
   check('ポートがふさがっていたら、となりを使う', twinUrl.includes(`:${port2 + 1}/`), twinUrl);
   await twin.stop();
   await s.stop();
+
+  console.log('■ AIなしで起動（--standalone）');
+  const port3 = port + 100;
+  const solo = spawn(process.execPath, [SERVER, '--standalone', '--no-open'], { env: { ...process.env, KIKKAKE_PORT: String(port3) }, stdio: ['pipe', 'ignore', 'ignore'] });
+  let soloHello = null;
+  for (let i = 0; i < 30 && !soloHello; i++) { await sleep(100); soloHello = await fetch(`${base(port3)}/api/hello`).then((r) => r.json(), () => null); }
+  solo.stdin.end(); // 入力が閉じても動きつづける
+  await sleep(200);
+  check('AIなしで画面を配信しつづける', soloHello?.mcp === false && soloHello.ai.present === false && (await fetch(`${base(port3)}/`)).status === 200, JSON.stringify(soloHello));
+  check('AI向けのリクエストは、すぐ「たね」に任せる', (await post(port3, '/api/ask', { kind: 'spawn', n: 3 })).body.fallback === 'away');
+  solo.kill();
 
   console.log(failed ? `\n${failed}件の問題があります` : '\nすべて通りました');
   process.exit(failed ? 1 : 0);

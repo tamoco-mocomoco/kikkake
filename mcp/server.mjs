@@ -7,14 +7,23 @@
 // - 画面でなぞる・タップするたびに「連想を出して」というリクエストが届き、AIがツールで答える。
 // - 依存パッケージなし（Node.js 18以上の標準機能だけ）。npm install は不要。
 //
-// 使い方は README の「自分のAIをつなぐ」と skills/play/SKILL.md を参照。
+// スマホをつなぐ: 画面の「スマホをつなぐ」を押すと、同じWi‑Fi向けの窓口（別のポート）を開き、
+//   スマホ ⇄ このサーバー ⇄ パソコンの画面（親） と中継する。スマホの操作は親の画面が実行する。
+//
+// AIなしで起動する:  node mcp/server.mjs --standalone   （たねモード・ブラウザ内AI ＋ スマホ操作）
+//
+// 使い方は README の「自分のAIをつなぐ」「スマホをつなぐ」と skills/play/SKILL.md を参照。
 import http from 'node:http';
+import os from 'node:os';
+import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
+const STANDALONE = process.argv.includes('--standalone'); // MCPクライアントなしで、キャンバスの配信とスマホの中継だけをする
+const NO_OPEN = !!process.env.KIKKAKE_NO_OPEN || process.argv.includes('--no-open');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE_PORT = Number(process.env.KIKKAKE_PORT) || 4174;
 const ASK_TIMEOUT_MS = Number(process.env.KIKKAKE_ASK_TIMEOUT_MS) || 20_000; // 画面が答えを待つ長さ。過ぎたら「たね」で埋める（ふだんの答えは2〜7秒）
@@ -22,6 +31,8 @@ const AWAY_MS = Number(process.env.KIKKAKE_AWAY_MS) || 90_000; // AIがこの時
 const DEFAULT_WAIT_S = 50;
 const MAX_WAIT_S = 600;
 const MAX_BODY = 64 * 1024;
+const LAN_PORT = Number(process.env.KIKKAKE_LAN_PORT) || 4274; // スマホ向けの窓口
+const MAX_PHONES = 12;
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 const log = (...a) => process.stderr.write(`[kikkake-mcp] ${a.join(' ')}\n`);
@@ -39,6 +50,9 @@ let clientCaps = {};
 let clientName = '';
 let samplingSeq = 0;
 const samplingCalls = new Map(); // id → { resolve, reject }
+
+// スマホをつなぐ（同じWi‑Fi）
+const pad = { key: '', server: null, port: 0, hostId: '', snapshot: '', clients: new Map(), seq: 0 };
 
 const useSampling = () => !!clientCaps.sampling && process.env.KIKKAKE_SAMPLING !== 'off';
 const aiPresent = () => useSampling() || waiters.size > 0 || Date.now() - lastAiAt < AWAY_MS;
@@ -256,13 +270,13 @@ function sendJson(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-function readBody(req) {
+function readBody(req, max = MAX_BODY) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on('data', (c) => {
       size += c.length;
-      if (size > MAX_BODY) { reject(new Error('too large')); req.destroy(); } else chunks.push(c);
+      if (size > max) { reject(new Error('too large')); req.destroy(); } else chunks.push(c);
     });
     req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch (e) { reject(e); } });
     req.on('error', reject);
@@ -284,10 +298,11 @@ async function onHttp(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
   const p = url.pathname;
   try {
-    if (req.method === 'GET' && p === '/api/hello') return sendJson(res, 200, { app: 'kikkake', version: VERSION, ai: aiState() });
+    if (req.method === 'GET' && p === '/api/hello') return sendJson(res, 200, { app: 'kikkake', version: VERSION, mcp: !STANDALONE, ai: aiState() });
     if (req.method === 'GET' && p === '/api/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
       res.write(`event: ai\ndata: ${JSON.stringify(aiState())}\n\n`);
+      res.hid = str(url.searchParams.get('hid'), 40); // どの画面（タブ）か。スマホの操作は「親」の画面にだけ届ける
       streams.add(res);
       const beat = setInterval(() => res.write(': ping\n\n'), 20000);
       req.on('close', () => { clearInterval(beat); streams.delete(res); });
@@ -309,12 +324,138 @@ async function onHttp(req, res) {
       wake();
       return sendJson(res, 200, { ok: true, listening: heard });
     }
+    // スマホをつなぐ（親の画面から）
+    if (req.method === 'GET' && p === '/api/pad/info') return sendJson(res, 200, padInfo());
+    if (req.method === 'POST' && p === '/api/pad/open') {
+      const b = await readBody(req);
+      if (!(await padOpen(str(b.hid, 40)))) return sendJson(res, 500, { error: 'スマホ用のポートを開けませんでした' });
+      return sendJson(res, 200, padInfo());
+    }
+    if (req.method === 'POST' && p === '/api/pad/close') { await readBody(req); padClose(); return sendJson(res, 200, padInfo()); }
+    if (req.method === 'POST' && p === '/api/pad/state') {
+      const b = await readBody(req, 2 * 1024 * 1024);
+      if (str(b.hid, 40) !== pad.hostId) return sendJson(res, 409, { error: 'not the host' }); // 親はひとつの画面だけ
+      pad.snapshot = JSON.stringify(b.snapshot || null);
+      for (const c of pad.clients.values()) c.res.write(`event: state\ndata: ${pad.snapshot}\n\n`);
+      return sendJson(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && p === '/api/pad/reply') {
+      const b = await readBody(req);
+      const c = pad.clients.get(str(b.to, 20));
+      if (c) c.res.write(`event: reply\ndata: ${JSON.stringify(b.data || {})}\n\n`);
+      return sendJson(res, 200, { ok: !!c });
+    }
     if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' });
-    const file = p === '/' ? '/index.html' : p;
-    if (!STATIC.test(file)) return sendJson(res, 404, { error: 'not found' });
-    const data = await readFile(path.join(ROOT, file));
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
-    return res.end(data);
+    return await sendStatic(res, p);
+  } catch (e) {
+    if (res.headersSent) return res.end();
+    return sendJson(res, e.code === 'ENOENT' ? 404 : 400, { error: e.code === 'ENOENT' ? 'not found' : 'bad request' });
+  }
+}
+
+async function sendStatic(res, p) {
+  const file = p === '/' ? '/index.html' : p;
+  if (!STATIC.test(file)) return sendJson(res, 404, { error: 'not found' });
+  const data = await readFile(path.join(ROOT, file));
+  res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+  return res.end(data);
+}
+
+// ---------- スマホをつなぐ（同じWi‑Fi向けの窓口） ----------
+/** このパソコンの、Wi‑Fi / LAN でのアドレス（家庭・社内のアドレスを先に） */
+function lanAddresses() {
+  const out = [];
+  for (const [name, list] of Object.entries(os.networkInterfaces())) {
+    for (const a of list || []) {
+      if (a.family !== 'IPv4' || a.internal || a.address.startsWith('169.254.')) continue;
+      const home = /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address) ? 0 : 2;
+      const virtual = /^(bridge|vmnet|vboxnet|docker|veth|utun|tun|tap|awdl|llw|vEthernet)/i.test(name) ? 1 : 0; // 仮想マシンやVPNの口は後回し
+      out.push({ ip: a.address, rank: home + virtual });
+    }
+  }
+  return out.sort((a, b) => a.rank - b.rank).map((a) => a.ip);
+}
+
+const padInfo = () => ({
+  open: !!pad.server,
+  host: pad.hostId,
+  urls: pad.server ? lanAddresses().map((ip) => `http://${ip}:${pad.port}/?k=${pad.key}`) : [],
+  phones: pad.clients.size,
+});
+
+/** スマホ向けの窓口を開く。hid: 「親」になる画面。スマホの操作はその画面にだけ届ける */
+function padOpen(hid) {
+  const changed = pad.hostId !== hid;
+  pad.hostId = hid;
+  if (pad.server) { if (changed) broadcast('pad', padInfo()); return Promise.resolve(true); }
+  pad.key = randomBytes(6).toString('hex'); // QRコードに入る合言葉。これを知らない端末は操作できない
+  return new Promise((resolve) => {
+    const srv = http.createServer(onLanHttp);
+    let tries = 0;
+    srv.on('error', (e) => {
+      if (e.code === 'EADDRINUSE' && ++tries < 10) return srv.listen(LAN_PORT + tries, '0.0.0.0');
+      log('lan error:', e.message);
+      return resolve(false);
+    });
+    srv.on('listening', () => { pad.server = srv; pad.port = srv.address().port; log(`phones: port ${pad.port}`); resolve(true); });
+    srv.listen(LAN_PORT, '0.0.0.0');
+  });
+}
+
+function padClose() {
+  for (const c of pad.clients.values()) c.res.end();
+  pad.clients.clear();
+  pad.server?.close();
+  pad.server?.closeAllConnections?.();
+  pad.server = null;
+  pad.key = '';
+  pad.snapshot = '';
+  broadcast('pad', padInfo());
+}
+
+function sendToHost(event, data) {
+  let n = 0;
+  for (const res of streams) if (res.hid && res.hid === pad.hostId) { res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); n++; }
+  return n;
+}
+
+/** スマホからの通信。できるのは、画面のファイルを読むことと、合言葉つきで操作を送ること・画面の状態を受け取ることだけ */
+async function onLanHttp(req, res) {
+  const hosts = [...lanAddresses(), '127.0.0.1', 'localhost'].map((h) => `${h}:${pad.port}`);
+  const origin = req.headers.origin;
+  if (!hosts.includes(req.headers.host) || (origin && !hosts.some((h) => origin === `http://${h}`))) return sendJson(res, 403, { error: 'forbidden' });
+  const url = new URL(req.url, `http://${req.headers.host}`);
+  const p = url.pathname;
+  try {
+    if (req.method === 'GET' && p === '/api/hello') return sendJson(res, 200, { app: 'kikkake', version: VERSION, pad: true });
+    if (p.startsWith('/api/')) {
+      const k = url.searchParams.get('k') || '';
+      if (!pad.key || k !== pad.key) return sendJson(res, 403, { error: 'この接続は無効です。パソコンの画面のQRコードを読み直してください' });
+      if (req.method === 'GET' && p === '/api/pad/events') {
+        if (pad.clients.size >= MAX_PHONES) return sendJson(res, 429, { error: 'つなげる台数の上限です' });
+        const id = `p${++pad.seq}`;
+        const hue = (pad.seq * 137 + 200) % 360;
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+        res.write(`event: hello\ndata: ${JSON.stringify({ id, hue })}\n\n`);
+        if (pad.snapshot) res.write(`event: state\ndata: ${pad.snapshot}\n\n`);
+        pad.clients.set(id, { res, hue });
+        broadcast('pad', padInfo());
+        const beat = setInterval(() => res.write(': ping\n\n'), 20000);
+        req.on('close', () => { clearInterval(beat); if (pad.clients.get(id)?.res === res) { pad.clients.delete(id); broadcast('pad', padInfo()); } });
+        return undefined;
+      }
+      if (req.method === 'POST' && p === '/api/pad/act') {
+        if (!origin || !String(req.headers['content-type'] || '').startsWith('application/json')) return sendJson(res, 403, { error: 'forbidden' });
+        const b = await readBody(req);
+        const c = pad.clients.get(str(b.id, 20));
+        if (!c || typeof b.action !== 'object' || !b.action) return sendJson(res, 400, { error: 'つなぎ直してください' });
+        if (!sendToHost('act', { from: { id: str(b.id, 20), hue: c.hue }, action: b.action })) return sendJson(res, 503, { error: 'パソコンの画面でキッカケが開かれていません' });
+        return sendJson(res, 200, { ok: true });
+      }
+      return sendJson(res, 404, { error: 'not found' });
+    }
+    if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' });
+    return await sendStatic(res, p);
   } catch (e) {
     if (res.headersSent) return res.end();
     return sendJson(res, e.code === 'ENOENT' ? 404 : 400, { error: e.code === 'ENOENT' ? 'not found' : 'bad request' });
@@ -330,13 +471,18 @@ const listening = new Promise((resolve) => {
     log('http error:', e.message);
     return resolve(false);
   });
-  server.on('listening', () => { port = server.address().port; log(`canvas: http://127.0.0.1:${port}/`); resolve(true); });
+  server.on('listening', () => {
+    port = server.address().port;
+    log(`canvas: http://127.0.0.1:${port}/`);
+    if (STANDALONE) openBrowser(`http://127.0.0.1:${port}/`);
+    resolve(true);
+  });
   tryListen();
 });
 const canvasUrl = () => `http://127.0.0.1:${port}/`;
 
 function openBrowser(url) {
-  if (process.env.KIKKAKE_NO_OPEN) return false; // ブラウザを勝手に開かせたくないとき（画面のないサーバー上など）
+  if (NO_OPEN) return false; // ブラウザを勝手に開かせたくないとき（画面のないサーバー上など）
   const [cmd, args] = process.platform === 'darwin' ? ['open', [url]]
     : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
     : ['xdg-open', [url]];
@@ -528,7 +674,7 @@ async function onRpc(msg) {
 
 let buf = '';
 process.stdin.setEncoding('utf8');
-process.stdin.on('data', (chunk) => {
+if (!STANDALONE) process.stdin.on('data', (chunk) => {
   buf += chunk;
   let i;
   while ((i = buf.indexOf('\n')) >= 0) {
@@ -541,11 +687,12 @@ process.stdin.on('data', (chunk) => {
   }
 });
 const shutdown = () => {
+  padClose();
   for (const a of [...asks.values()]) settle(a, { fallback: 'closed' });
   for (const res of streams) res.end();
   server.close();
   process.exit(0);
 };
-process.stdin.on('end', shutdown);
+if (!STANDALONE) process.stdin.on('end', shutdown); // AIとの会話が閉じたら終了する
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

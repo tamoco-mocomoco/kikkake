@@ -1,6 +1,7 @@
 // キッカケ: なぞる・タップ・囲む・つなぐ・長押し で連想を育てるキャンバス
-import { Brain, MODELS, modelByKey } from './brain.js?v=6';
-import { moodFromStroke, pickDomain } from './seeds.js?v=6';
+import { Brain, MODELS, modelByKey } from './brain.js?v=7';
+import { qrSvg } from './qr.js?v=7';
+import { moodFromStroke, pickDomain } from './seeds.js?v=7';
 
 const $ = (s) => document.querySelector(s);
 const stage = $('#stage');
@@ -17,6 +18,10 @@ const history = [];
 const nodeEls = new Map();
 const labelEls = new Map();
 const busy = new Set();
+// スマホをつなぐ（同じWi‑Fi）: 親＝パソコンの画面（操作を実行する側）、子＝スマホ（操作を送る側）
+const HID = Math.random().toString(36).slice(2, 10); // この画面（タブ）の名前
+let padHost = null; // 親のとき: { open, info, es }
+let padClient = null; // 子のとき: { key, id, hue, mode, es, synced }
 const flags = { deepened: false, related: false, crystallized: false, nudged: false, pressed: false };
 
 const SIZE = { seed: 84, child: 70, fusion: 100, note: 62 }; // note: 長押しで書いた指示
@@ -239,6 +244,7 @@ function render() {
   }
   drawInk();
   updateChrome();
+  padSyncSoon();
 }
 
 /** つなぐ線: ほかのノードを避ける側にふくらませ、ラベルは空いている所に置く */
@@ -315,7 +321,7 @@ function drawInk() {
 function updateChrome() {
   const filled = state.nodes.filter((n) => !n.pending).length;
   $('#empty').classList.toggle('gone', state.nodes.length > 0);
-  $('#undo-btn').disabled = history.length === 0;
+  $('#undo-btn').disabled = padClient ? !padClient.canUndo : history.length === 0;
   $('#reset-btn').disabled = state.nodes.length === 0;
   const go = $('#go-btn');
   go.disabled = filled < 2;
@@ -336,6 +342,7 @@ function updateChrome() {
 let saveTimer = 0;
 function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); }
 function save() {
+  if (padClient) return; // スマホ側は、親の画面の内容を映しているだけ
   try {
     const nodes = state.nodes.filter((n) => !n.pending);
     const ids = new Set(nodes.map((n) => n.id));
@@ -357,6 +364,7 @@ function syncCanvasSoon() {
   syncTimer = setTimeout(() => brain.syncCanvas({ text: summarize().text, theme: state.theme, count: names().length }), 400);
 }
 function load() {
+  if (padClient) return;
   try {
     const s = JSON.parse(localStorage.getItem(STORE.scene) || 'null');
     if (!s) return;
@@ -657,13 +665,13 @@ let blocked = false;
 const NS = 'http://www.w3.org/2000/svg';
 function clearTrail() { trail.replaceChildren(); }
 function fadeTrail() {
-  const p = trail.querySelector('.stroke');
+  const p = trail.querySelector('.stroke:not(.remote)');
   if (!p) return clearTrail();
   p.classList.add('fade');
   setTimeout(() => { if (p.isConnected) p.remove(); }, 650);
 }
 function drawStroke(pts, hue) {
-  let p = trail.querySelector('.stroke:not(.fade)');
+  let p = trail.querySelector('.stroke:not(.fade):not(.remote)');
   if (!p) { p = document.createElementNS(NS, 'path'); p.setAttribute('class', 'stroke'); trail.appendChild(p); }
   p.setAttribute('d', 'M' + pts.map((q) => `${q.x.toFixed(1)} ${q.y.toFixed(1)}`).join('L'));
   p.setAttribute('stroke', `hsl(${hue} 85% 62%)`);
@@ -793,29 +801,35 @@ stage.addEventListener('pointerup', endPointer);
 stage.addEventListener('pointercancel', endPointer);
 
 function finishGesture(g) {
+  if (padClient) return sendGesture(g); // スマホ: なぞった跡をそのまま親の画面へ送る
+  // g.view: その操作をした画面の見え方（スマホからの操作は、スマホ側の位置・拡大率で読み解く）
+  const v = g.view || view;
+  const toW = (p) => ({ x: (p.x - v.tx) / v.s, y: (p.y - v.ty) / v.s });
+  const local = !g.remote;
+  const here = (p) => (local ? p : toScreen(toW(p))); // この画面での位置（ムードの表示用）
   const a = g.pts[0], b = g.pts.at(-1);
   const dur = b.t - a.t;
 
   if (!g.moved) {
-    clearTrail();
-    if (performance.now() - a.t > 700) return; // 長押しはメニューが受け持つ
+    if (local) clearTrail();
+    if (local && performance.now() - a.t > 700) return; // 長押しはメニューが受け持つ
     if (g.node) deepen(g.node);
-    else spawn([toWorld(a)], moodFromStroke({ kind: 'tap' }), a);
+    else spawn([toW(a)], moodFromStroke({ kind: 'tap' }), here(a));
     return;
   }
 
   if (g.node) { // ノードから引っぱった
-    clearTrail();
-    const wp = toWorld(b);
+    if (local) clearTrail();
+    const wp = toW(b);
     const target = nodeAt(wp, g.node.id);
     if (target && !target.pending) connect([g.node, target]);
     else if (!target) moveNode(g.node, wp);
     return;
   }
 
-  const wpts = g.pts.map(toWorld);
+  const wpts = g.pts.map(toW);
   const len = pathLength(g.pts);
-  fadeTrail();
+  if (local) fadeTrail();
 
   if (isClosed(g.pts)) { // 囲んだ
     const inside = state.nodes.filter((n) => !n.pending && pointInPoly(n, wpts));
@@ -823,7 +837,7 @@ function finishGesture(g) {
     if (inside.length === 1) return deepen(inside[0]);
     const cx = wpts.reduce((s, p) => s + p.x, 0) / wpts.length;
     const cy = wpts.reduce((s, p) => s + p.y, 0) / wpts.length;
-    const r = Math.max(60, (len / view.s) / (2 * Math.PI) * 0.55);
+    const r = Math.max(60, (len / v.s) / (2 * Math.PI) * 0.55);
     const a0 = Math.random() * Math.PI * 2;
     const pts = [0, 1, 2].map((i) => ({ x: cx + Math.cos(a0 + i * 2.094) * r, y: cy + Math.sin(a0 + i * 2.094) * r }));
     return spawn(pts, moodFromStroke({ kind: 'circle' }), toScreen({ x: cx, y: cy }));
@@ -836,7 +850,7 @@ function finishGesture(g) {
   const n = len < 150 ? 2 : len > 560 ? 4 : 3;
   const fr = n === 2 ? [0.2, 0.85] : n === 3 ? [0.14, 0.52, 0.9] : [0.1, 0.37, 0.64, 0.92];
   const mood = moodFromStroke({ kind: 'swipe', dx: b.x - a.x, dy: b.y - a.y, len, dur });
-  spawn(fr.map((f) => pointAlong(wpts, f)), mood, b);
+  spawn(fr.map((f) => pointAlong(wpts, f)), mood, here(b));
 }
 
 stage.addEventListener('wheel', (e) => {
@@ -881,7 +895,7 @@ function openMenu(node, sp) {
   input.value = '';
   input.placeholder = !node ? '例: 冬にひとりで楽しめること' : isNote ? '例: 室内でできるもの' : '例: もっと安く / 子どもと行くなら';
   $('#menu-note').textContent = (node ? '' : '書いたことはテーマになり、なぞったときもその話題から出ます。')
-    + (brain.mode !== 'seed' ? '' : 'たねモードでは、文の中の言葉やジャンルを手がかりにします。');
+    + ((padClient ? padClient.mode : brain.mode) !== 'seed' ? '' : 'たねモードでは、文の中の言葉やジャンルを手がかりにします。');
   for (const n of near) nodeEls.get(n.id)?.classList.add('near');
   if (node) nodeEls.get(node.id)?.classList.add('picked');
   menuEl.hidden = false;
@@ -908,24 +922,29 @@ function closeMenu() {
 menuEl.addEventListener('pointerdown', (e) => { if (e.target === menuEl && performance.now() - menu.openedAt > 300) closeMenu(); });
 // スマホではキーボードに隠れないよう、入力中は上に寄せる
 $('#menu-text').addEventListener('focus', () => { if (coarse) menuBox.classList.add('typing'); });
-$('#menu-around').addEventListener('click', () => { const n = menu?.id && byId(menu.id); closeMenu(); if (n) deepenAround(n); });
-$('#menu-remake').addEventListener('click', () => { const n = menu?.id && byId(menu.id); closeMenu(); if (n) remake(n); });
-$('#menu-here').addEventListener('click', () => { const m = menu; closeMenu(); if (m) spawnFromAround(m.wp); });
+$('#menu-around').addEventListener('click', () => { const n = menu?.id && byId(menu.id); closeMenu(); if (!n) return; if (padClient) sendAct({ type: 'around', node: n.id }); else deepenAround(n); });
+$('#menu-remake').addEventListener('click', () => { const n = menu?.id && byId(menu.id); closeMenu(); if (!n) return; if (padClient) sendAct({ type: 'remake', node: n.id }); else remake(n); });
+$('#menu-here').addEventListener('click', () => { const m = menu; closeMenu(); if (!m) return; if (padClient) sendAct({ type: 'here', wp: m.wp }); else spawnFromAround(m.wp); });
 $('#menu-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const text = [...$('#menu-text').value.replace(/\s+/g, ' ').trim()].slice(0, 40).join('');
   if (!text || !menu) return;
   const m = menu, n = m.id && byId(m.id);
   closeMenu();
-  if (n) guideNode(n, text); else guideAt(m.wp, text);
+  if (padClient) sendAct({ type: 'guide', node: n ? n.id : null, wp: m.wp, text });
+  else if (n) guideNode(n, text); else guideAt(m.wp, text);
 });
 $('#theme').addEventListener('click', () => {
+  if (padClient) return sendAct({ type: 'themeOff' });
+  clearTheme();
+});
+function clearTheme() {
   pushHistory();
   state.theme = '';
   render();
   save();
   toast('テーマを外しました（「もどす」で元に戻せます）');
-});
+}
 
 // ---------- キッカケにする ----------
 function summarize() {
@@ -962,6 +981,7 @@ function summarize() {
   return { text: text.trim(), names: top, fusions: made, parents, asks };
 }
 
+const promptTail = (text) => `\n\n${text}\n\nこのイメージをヒントに、最初の一歩を一緒に考えてください。\nまず、私の好みや状況を知るための質問を2〜3個してください。`;
 let crystalRun = 0;
 async function crystallize() {
   const { text, names: top, fusions: made, parents, asks } = summarize();
@@ -973,11 +993,12 @@ async function crystallize() {
   const box = $('#result-prompt');
   title.textContent = 'まとめています…';
   title.classList.add('thinking');
-  const tail = `\n\n${text}\n\nこのイメージをヒントに、最初の一歩を一緒に考えてください。\nまず、私の好みや状況を知るための質問を2〜3個してください。`;
+  const tail = promptTail(text);
   box.value = `…${tail}`;
   syncLinks();
   openOverlay('#result');
   updateChrome();
+  if (padClient) return sendAct({ type: 'crystallize' }); // スマホ: まとめるのは親の画面。できたら返事が届く
   const res = await brain.crystallize({ summary: text, names: top, fusions: made, parents, asks });
   if (run !== crystalRun) return;
   title.classList.remove('thinking');
@@ -1032,10 +1053,10 @@ let builtin = 'unavailable'; // ブラウザ内蔵AIの状態
 let selectedModel = null;
 
 let bridge = null; // MCPサーバーから開いたとき: つないだAIの様子
-const usable = (m) => !!m && (m.kind === 'remote' ? !!bridge : m.kind === 'builtin' ? builtin !== 'unavailable' : gpu.ok);
+const usable = (m) => !!m && (m.kind === 'remote' ? !!bridge?.mcp : m.kind === 'builtin' ? builtin !== 'unavailable' : gpu.ok);
 /** いちばん早く使える頭脳を選ぶ: 内蔵AI（ダウンロード不要）→ ダウンロード型 */
 function defaultModel() {
-  if (bridge) return 'remote';
+  if (bridge?.mcp) return 'remote';
   if (builtin === 'available') return 'builtin';
   if (gpu.ok) return coarse ? 'light' : 'standard';
   return builtin !== 'unavailable' ? 'builtin' : null;
@@ -1077,12 +1098,12 @@ function renderModels() {
   const loadBtn = $('#ai-load');
   loadBtn.disabled = !usable(sel) || st.state === 'loading' || inUse;
   loadBtn.textContent = st.state === 'loading' ? '準備中…' : inUse ? '使用中です' : sel?.kind === 'remote' || (sel?.kind === 'builtin' && builtin === 'available') ? 'このAIを使う' : 'このAIを読み込む';
-  $('#ai-remote-note').hidden = !bridge;
-  $('#ai-own-link').hidden = !!bridge;
-  $('#ai-remote-note').textContent = !bridge ? '' : brain.ai?.listening ? 'つないだAIが待ち受けています。なぞると、AIが考えた言葉が出ます。'
+  $('#ai-remote-note').hidden = !bridge?.mcp;
+  $('#ai-own-link').hidden = !!bridge?.mcp;
+  $('#ai-remote-note').textContent = !bridge?.mcp ? '' : brain.ai?.listening ? 'つないだAIが待ち受けています。なぞると、AIが考えた言葉が出ます。'
     : brain.ai?.present ? 'つないだAIは、いま考え中です。'
     : 'つないだAIがお休み中です（そのあいだは、たねモードの言葉が出ます）。AIの画面で「キッカケの続き」と声をかけると、また待ち受けます。';
-  if (bridge) $('#ai-remote-note').textContent += ' 「自分のAI」を使っているあいだは、画面の言葉とひとこと指示がそのAI（とその提供元）に送られます。';
+  if (bridge?.mcp) $('#ai-remote-note').textContent += ' 「自分のAI」を使っているあいだは、画面の言葉とひとこと指示がそのAI（とその提供元）に送られます。';
   $('#ai-off').hidden = st.state !== 'ready' && st.state !== 'loading';
   const prog = $('#ai-progress');
   prog.hidden = st.state !== 'loading';
@@ -1127,13 +1148,17 @@ brain.onStatus = (st) => {
   if (!$('#ai-sheet').hidden) renderModels();
 };
 
-$('#ai-chip').addEventListener('click', () => { renderModels(); openOverlay('#ai-sheet'); });
+$('#ai-chip').addEventListener('click', () => {
+  if (padClient) return toast('スマホから操作しています。AIの設定はパソコンの画面でどうぞ');
+  renderModels();
+  openOverlay('#ai-sheet');
+});
 $('#ai-load').addEventListener('click', () => { startLoad(selectedModel); renderModels(); });
 $('#ai-off').addEventListener('click', async () => { localStorage.setItem(STORE.model, 'off'); await brain.unload(); renderModels(); });
 $('#help-btn').addEventListener('click', () => openOverlay('#intro'));
 $('#fit-btn').addEventListener('click', fitView);
-$('#undo-btn').addEventListener('click', undo);
-$('#reset-btn').addEventListener('click', reset);
+$('#undo-btn').addEventListener('click', () => (padClient ? sendAct({ type: 'undo' }) : undo()));
+$('#reset-btn').addEventListener('click', () => (padClient ? sendAct({ type: 'reset' }) : reset()));
 $('#go-btn').addEventListener('click', crystallize);
 $('#again-btn').addEventListener('click', crystallize);
 $('#copy-btn').addEventListener('click', copyPrompt);
@@ -1185,8 +1210,239 @@ $('#result-prompt').addEventListener('input', syncLinks);
 $('#intro-seed').addEventListener('click', () => closeOverlay($('#intro')));
 $('#intro-ai').addEventListener('click', () => { closeOverlay($('#intro')); renderModels(); openOverlay('#ai-sheet'); });
 
+// ---------- スマホをつなぐ（同じWi‑Fi） ----------
+const postJson = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const finite = (...xs) => xs.every((x) => typeof x === 'number' && Number.isFinite(x));
+
+// ―― 親（パソコンの画面）: スマホから届いた操作を実行し、画面の内容をスマホへ配る ――
+function startPadHost() {
+  padHost = { open: false, info: null, pick: 0, es: new EventSource(`/api/events?hid=${HID}`) };
+  $('#pad-btn').hidden = false;
+  $('#pad-link').hidden = true;
+  padHost.es.addEventListener('act', (e) => { try { runAct(JSON.parse(e.data)); } catch (err) { console.warn('[kikkake] act', err); } });
+  padHost.es.addEventListener('pad', (e) => {
+    const info = JSON.parse(e.data);
+    const before = padHost.info?.phones || 0;
+    padHost.info = info;
+    padHost.open = info.open && info.host === HID; // ほかのタブが親を引きついだら、こちらは降りる
+    if (padHost.open && info.phones > before) { toast('スマホがつながりました'); padSyncSoon(true); }
+    renderPad();
+  });
+  // 読みこみ直したとき: すでに窓口が開いていれば、この画面が親を引きつぐ
+  fetch('/api/pad/info').then((r) => r.json()).then((info) => { if (info.open) openPad(); }).catch(() => {});
+}
+
+async function openPad() {
+  try {
+    const r = await postJson('/api/pad/open', { hid: HID });
+    const info = await r.json();
+    if (!r.ok) throw new Error(info.error);
+    padHost.info = info;
+    padHost.open = true;
+    padSyncSoon(true);
+  } catch (e) {
+    toast('スマホ用の窓口を開けませんでした');
+  }
+  renderPad();
+}
+
+async function closePad() {
+  try { await postJson('/api/pad/close', {}); } catch {}
+  padHost.open = false;
+  padHost.info = null;
+  renderPad();
+}
+
+function renderPad() {
+  if (!padHost) return;
+  const info = padHost.info;
+  const n = padHost.open ? info?.phones || 0 : 0;
+  const badge = $('#pad-count');
+  badge.hidden = !n;
+  badge.textContent = n;
+  $('#pad-btn').classList.toggle('on', padHost.open);
+  const urls = (padHost.open && info?.urls) || [];
+  const url = urls[padHost.pick % (urls.length || 1)];
+  $('#pad-on').hidden = !url;
+  $('#pad-off').hidden = !!url;
+  $('#pad-stop').hidden = !padHost.open;
+  if (!url) {
+    $('#pad-off').textContent = padHost.open ? 'このパソコンがWi‑Fi（ネットワーク）につながっていないようです。つないでから、もう一度開いてください。' : '準備しています…';
+    return;
+  }
+  if ($('#pad-qr').dataset.url !== url) { $('#pad-qr').innerHTML = qrSvg(url); $('#pad-qr').dataset.url = url; }
+  $('#pad-url').textContent = url;
+  $('#pad-alt').hidden = urls.length < 2;
+  $('#pad-phones').textContent = n ? `スマホ ${n}台がつながっています` : 'まだ、どのスマホもつながっていません';
+  $('#pad-ai-note').hidden = brain.mode !== 'remote';
+}
+
+let padTimer = 0, padSent = '';
+function padSyncSoon(force = false) {
+  if (!padHost?.open) return;
+  if (force) padSent = '';
+  clearTimeout(padTimer);
+  padTimer = setTimeout(() => {
+    const body = JSON.stringify({ hid: HID, snapshot: { nodes: state.nodes, links: state.links, groups: state.groups, theme: state.theme, busy: [...busy], mode: brain.mode, canUndo: history.length > 0, deepened: flags.deepened, related: flags.related } });
+    if (body === padSent) return;
+    padSent = body;
+    fetch('/api/pad/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {});
+  }, 60);
+}
+const replyTo = (id, data) => postJson('/api/pad/reply', { to: id, data }).catch(() => {});
+
+/** スマホから届いた操作を、この画面で実行する */
+function runAct({ from, action: a }) {
+  if (!from || !a || typeof a !== 'object') return;
+  const node = typeof a.node === 'string' ? byId(a.node) : null;
+  const ready = node && !node.pending;
+  const at = a.wp && finite(a.wp.x, a.wp.y) ? { x: a.wp.x, y: a.wp.y } : null;
+  switch (a.type) {
+    case 'gesture': return remoteGesture(a, from);
+    case 'around': return ready && node.kind !== 'note' && deepenAround(node);
+    case 'remake': return ready && node.kind !== 'note' && remake(node);
+    case 'here': return at && spawnFromAround(at);
+    case 'guide': {
+      const text = [...String(a.text || '').replace(/\s+/g, ' ').trim()].slice(0, 40).join('');
+      if (!text) return undefined;
+      if (a.node) return ready && !busy.has(node.id) && guideNode(node, text);
+      return at && guideAt(at, text);
+    }
+    case 'undo': return undo();
+    case 'reset': return reset();
+    case 'themeOff': return state.theme && clearTheme();
+    case 'crystallize': return crystallizeFor(from.id);
+    default: return undefined;
+  }
+}
+
+function remoteGesture(a, from) {
+  const v = a.view;
+  if (!Array.isArray(a.pts) || !a.pts.length || a.pts.length > 400 || !v || !finite(v.tx, v.ty, v.s) || v.s < 0.1 || v.s > 5) return;
+  const pts = a.pts.map((p) => ({ x: p?.x, y: p?.y, t: p?.t }));
+  if (!pts.every((p) => finite(p.x, p.y, p.t))) return;
+  const toW = (p) => ({ x: (p.x - v.tx) / v.s, y: (p.y - v.ty) / v.s });
+  const start = nodeAt(toW(pts[0]));
+  if (start?.pending) return;
+  const g = { pts, node: start || null, moved: pts.some((p) => dist(p, pts[0]) > 9), view: { tx: v.tx, ty: v.ty, s: v.s }, remote: from };
+  if (g.moved) flashStroke(pts.map((p) => toScreen(toW(p))), from.hue); // この画面にも、なぞった跡を見せる
+  finishGesture(g);
+}
+
+/** ほかの人がなぞった跡を、色つきで一瞬見せる */
+function flashStroke(pts, hue) {
+  const p = document.createElementNS(NS, 'path');
+  p.setAttribute('class', 'stroke remote');
+  p.setAttribute('d', 'M' + pts.map((q) => `${q.x.toFixed(1)} ${q.y.toFixed(1)}`).join('L'));
+  p.setAttribute('stroke', `hsl(${Number(hue) || 200} 85% 55%)`);
+  trail.appendChild(p);
+  requestAnimationFrame(() => p.classList.add('fade'));
+  setTimeout(() => p.remove(), 900);
+}
+
+/** スマホからの「キッカケにする」: まとめて、そのスマホに返す（この画面には出さない） */
+async function crystallizeFor(id) {
+  const { text, names: top, fusions: made, parents, asks } = summarize();
+  if (top.length < 2) return replyTo(id, { type: 'toast', text: 'もう少し広げてから押してみてください' });
+  flags.crystallized = true;
+  const res = await brain.crystallize({ summary: text, names: top, fusions: made, parents, asks });
+  return replyTo(id, { type: 'crystal', title: res.title, prompt: `${res.wish}${promptTail(text)}` });
+}
+
+$('#pad-btn').addEventListener('click', () => { openOverlay('#pad-sheet'); renderPad(); if (!padHost.open) openPad(); });
+$('#pad-alt').addEventListener('click', () => { padHost.pick++; renderPad(); });
+$('#pad-stop').addEventListener('click', async () => { await closePad(); closeOverlay($('#pad-sheet')); toast('スマホとの接続を終えました'); });
+
+// ―― 子（スマホ）: 親の画面を映して、操作を送る ――
+/** スマホ用のURLで開いていれば、子として動きはじめる */
+async function joinAsPhone() {
+  if (location.protocol !== 'http:') return false;
+  let hello = null;
+  try { const r = await fetch('/api/hello', { cache: 'no-store' }); hello = r.ok ? await r.json() : null; } catch {}
+  if (hello?.app !== 'kikkake' || !hello.pad) return false;
+  const key = new URLSearchParams(location.search).get('k') || '';
+  padClient = { key, id: null, hue: 200, mode: 'seed', canUndo: false, synced: false, es: null, acted: -1e9, known: new Set() };
+  document.body.classList.add('pad-client');
+  $('#intro-ai').hidden = true;
+  $('#pad-link').hidden = true;
+  $('#privacy-note').textContent = 'スマホから操作しています。なぞった跡やひとことは、同じWi‑Fiにあるパソコンのキッカケに送られます。';
+  $('#ai-chip-text').textContent = 'つないでいます…';
+  applyView();
+  render();
+  const es = new EventSource(`/api/pad/events?k=${encodeURIComponent(key)}`);
+  padClient.es = es;
+  es.addEventListener('hello', (e) => {
+    Object.assign(padClient, JSON.parse(e.data));
+    const chip = $('#ai-chip');
+    chip.dataset.state = 'ready';
+    chip.style.setProperty('--dot', `hsl(${padClient.hue} 85% 55%)`);
+    $('#ai-chip-text').textContent = 'スマホで操作中';
+  });
+  es.addEventListener('state', (e) => applySnapshot(JSON.parse(e.data)));
+  es.addEventListener('reply', (e) => {
+    const r = JSON.parse(e.data);
+    if (r.type === 'toast') { toast(String(r.text || '')); if (!$('#result').hidden && $('#result-title').classList.contains('thinking')) closeOverlay($('#result')); }
+    if (r.type === 'crystal' && !$('#result').hidden) {
+      $('#result-title').classList.remove('thinking');
+      $('#result-title').textContent = String(r.title || '');
+      $('#result-prompt').value = String(r.prompt || '');
+      syncLinks();
+    }
+  });
+  es.onerror = () => {
+    $('#ai-chip').dataset.state = 'error';
+    $('#ai-chip-text').textContent = es.readyState === EventSource.CLOSED ? '接続が切れました' : 'つなぎ直しています…';
+    if (es.readyState === EventSource.CLOSED) toast('接続が切れました。パソコンの画面のQRコードを読み直してください');
+  };
+  if (!localStorage.getItem(STORE.seen)) { localStorage.setItem(STORE.seen, '1'); openOverlay('#intro'); }
+  return true;
+}
+
+function applySnapshot(s) {
+  if (!s || !Array.isArray(s.nodes)) return;
+  state.nodes = s.nodes;
+  state.links = s.links || [];
+  state.groups = s.groups || [];
+  state.theme = s.theme || '';
+  padClient.mode = s.mode || 'seed';
+  padClient.canUndo = !!s.canUndo;
+  flags.deepened = !!s.deepened; // 手引きの文は、みんなで進めたところに合わせる
+  flags.related = !!s.related;
+  busy.clear();
+  for (const id of s.busy || []) busy.add(id);
+  if (menu?.id && !byId(menu.id)) closeMenu();
+  const fresh = padClient.synced && performance.now() - padClient.acted < 4000 ? state.nodes.filter((n) => !padClient.known.has(n.id)).map((n) => n.id) : [];
+  padClient.known = new Set(state.nodes.map((n) => n.id));
+  render();
+  if (fresh.length) ensureVisible(fresh); // 自分の操作で生まれたものが画面の外なら、そっと寄せる
+  if (!padClient.synced) { padClient.synced = true; if (state.nodes.length) fitView(); }
+}
+
+async function sendAct(action) {
+  if (!padClient.id) return toast('まだつながっていません。少し待ってからもう一度どうぞ');
+  if (action.type !== 'undo' && action.type !== 'reset') padClient.acted = performance.now();
+  try {
+    const r = await postJson(`/api/pad/act?k=${encodeURIComponent(padClient.key)}`, { id: padClient.id, action });
+    if (!r.ok) toast((await r.json().catch(() => ({}))).error || '送れませんでした');
+  } catch {
+    toast('パソコンにつながりません。同じWi‑Fiにいるか確かめてください');
+  }
+  return undefined;
+}
+
+/** なぞった跡（タップ・囲む・つなぐ・動かすも同じ）を親へ送る。読み解くのは親の画面 */
+function sendGesture(g) {
+  const a = g.pts[0];
+  if (!g.moved && performance.now() - a.t > 700) { clearTrail(); return; }
+  if (g.moved && !g.node) fadeTrail(); else clearTrail();
+  const step = Math.max(1, Math.ceil(g.pts.length / 240));
+  const pts = g.pts.filter((_, i) => i % step === 0 || i === g.pts.length - 1).map((p) => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, t: Math.round(p.t) }));
+  sendAct({ type: 'gesture', pts, view: { tx: view.tx, ty: view.ty, s: view.s } });
+}
+
 // ---------- boot ----------
 async function boot() {
+  if (await joinAsPhone()) return; // スマホ用のURLで開いた
   load();
   applyView();
   render();
@@ -1199,8 +1455,9 @@ async function boot() {
   $('#intro-ai').hidden = !MODELS.some(usable);
   // 既定はAIなしの「たねモード」。AIは、前に自分で選んだときだけ自動で起動する
   // MCPサーバーから開いたときは、つないだAIを使う（自分で別のものを選んだときを除く）
-  if (bridge && (!saved || saved === 'remote')) brain.load('remote');
+  if (bridge?.mcp && (!saved || saved === 'remote')) brain.load('remote');
   else if (usable(modelByKey(saved))) brain.load(saved);
+  if (bridge) startPadHost();
   if (!localStorage.getItem(STORE.seen)) { localStorage.setItem(STORE.seen, '1'); openOverlay('#intro'); }
 }
 boot();

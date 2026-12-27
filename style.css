@@ -178,7 +178,7 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 .icon-btn { width: 40px; font-size: 17px; font-weight: 900; }
 .chip:active, .icon-btn:active, .dock-btn:active:not(:disabled), .go-btn:active:not(:disabled) { translate: 0 3px; box-shadow: 0 0 0 var(--ink); }
 .chip-dot { width: 10px; height: 10px; border-radius: 50%; background: #B9AE98; flex: none; }
-.chip[data-state="ready"] .chip-dot { background: var(--teal); }
+.chip[data-state="ready"] .chip-dot { background: var(--dot, var(--teal)); }
 .chip[data-state="loading"] .chip-dot { background: var(--accent); animation: pulse .9s ease-in-out infinite; }
 .chip[data-state="error"] .chip-dot { background: #D43B3B; }
 
@@ -251,6 +251,22 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
   opacity: 0; translate: 0 -10px; transition: opacity .25s, translate .25s; pointer-events: none;
 }
 #toast.show { opacity: 1; translate: 0 0; }
+
+/* ---------- スマホをつなぐ ---------- */
+.icon-btn { position: relative; }
+.icon-btn.on { background: var(--teal); color: #fff; }
+.icon-btn .count {
+  position: absolute; top: -6px; right: -6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px;
+  background: var(--accent); color: #fff; font-size: 12px; font-weight: 900; line-height: 20px; text-align: center; border: 2px solid var(--paper);
+}
+.qr { width: min(240px, 62vw); margin: 4px auto 8px; border: 2px solid var(--ink); border-radius: 14px; overflow: hidden; background: #fff; }
+.qr svg { display: block; width: 100%; height: auto; }
+.pad-url { margin: 0; text-align: center; font-size: 13px; font-weight: 700; word-break: break-all; -webkit-user-select: text; user-select: text; }
+.pad-phones { margin: 6px 0 0; text-align: center; font-size: 13px; color: var(--ink-soft); }
+.stroke.remote { stroke-dasharray: 2 12; }
+.link-btn { display: block; margin: 8px auto 0; padding: 4px 8px; border: 0; background: none; color: var(--ink-soft); font: inherit; font-size: 12px; text-decoration: underline; cursor: pointer; }
+/* スマホ側: AIの設定は親の画面で行う */
+.pad-client #ai-chip { cursor: default; }
 
 /* ---------- 長押しメニュー ---------- */
 .menu-layer { position: fixed; inset: 0; z-index: 15; -webkit-user-select: text; user-select: text; }

@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
   <main id="stage" aria-label="キャンバス。なぞると連想が生まれます">
@@ -35,6 +35,10 @@
     <h1 class="logo"><span class="logo-mark" aria-hidden="true"></span>キッカケ</h1>
     <div class="top-actions">
       <button id="ai-chip" class="chip" type="button" aria-label="AIの設定"><span class="chip-dot"></span><span id="ai-chip-text">たねモード</span></button>
+      <button id="pad-btn" class="icon-btn" type="button" aria-label="スマホをつなぐ" title="スマホをつなぐ" hidden>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/></svg>
+        <span id="pad-count" class="count" hidden></span>
+      </button>
       <button id="fit-btn" class="icon-btn" type="button" aria-label="全体を表示" title="全体を表示">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
       </button>
@@ -117,6 +121,7 @@
         <button id="intro-seed" class="primary" type="button">はじめる<small>待ち時間なし。AIを使わずに遊べます</small></button>
         <button id="intro-ai" class="ghost" type="button">ブラウザ内のAIも使う</button>
       </div>
+      <p id="pad-link" class="fine">パソコンで起動すれば、<a href="https://github.com/tamoco-mocomoco/kikkake#%E3%82%B9%E3%83%9E%E3%83%9B%E3%82%92%E3%81%A4%E3%81%AA%E3%81%90" target="_blank" rel="noopener">大きな画面に映して、スマホでなぞる</a>こともできます。</p>
       <p id="privacy-note" class="fine">すべてあなたのブラウザの中だけで動きます。描いた内容はどこにも送信されません。</p>
     </div>
   </section>
@@ -139,6 +144,28 @@
     </div>
   </section>
 
+  <!-- スマホをつなぐ -->
+  <section id="pad-sheet" class="overlay" hidden>
+    <div class="card" role="dialog" aria-modal="true" aria-labelledby="pad-title">
+      <button class="close-btn" type="button" data-close aria-label="閉じる">×</button>
+      <h2 id="pad-title">スマホをつなぐ</h2>
+      <p class="lead small">このパソコンと同じWi‑Fiにつないだスマホで、QRコードを読みとってください。スマホの画面をなぞると、この画面のキャンバスが動きます。何台でもつなげます。</p>
+      <div id="pad-on" hidden>
+        <div id="pad-qr" class="qr"></div>
+        <p id="pad-url" class="pad-url"></p>
+        <p id="pad-phones" class="pad-phones"></p>
+        <button id="pad-alt" class="link-btn" type="button" hidden>つながらないときは、別のアドレスを試す</button>
+      </div>
+      <p id="pad-off" class="warning">準備しています…</p>
+      <p class="fine">QRコードを読んだ人は、同じWi‑Fiにいるあいだ、このキャンバスを操作できます。つなぐのをやめると、QRコードは無効になります。</p>
+      <p id="pad-ai-note" class="fine" hidden>いまは「自分のAI」を使っているので、スマホから書いた言葉やひとこと指示も、つないだAI（とその提供元）に送られます。</p>
+      <div class="intro-actions">
+        <button class="primary" type="button" data-close>とじる（つないだまま）</button>
+        <button id="pad-stop" class="ghost" type="button" hidden>つなぐのをやめる</button>
+      </div>
+    </div>
+  </section>
+
   <!-- 結果 -->
   <section id="result" class="overlay bottom" hidden>
     <div class="card result-card" role="dialog" aria-modal="true" aria-labelledby="result-title">
@@ -157,6 +184,6 @@
     </div>
   </section>
 
-  <script type="module" src="js/main.js?v=6"></script>
+  <script type="module" src="js/main.js?v=7"></script>
 </body>
 </html>
