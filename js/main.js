@@ -1,6 +1,6 @@
 // キッカケ: なぞる・タップ・囲む・つなぐ で連想を育てるキャンバス
-import { Brain, MODELS, modelByKey } from './brain.js?v=2';
-import { moodFromStroke, pickDomain } from './seeds.js?v=2';
+import { Brain, MODELS, modelByKey } from './brain.js?v=3';
+import { moodFromStroke, pickDomain } from './seeds.js?v=3';
 
 const $ = (s) => document.querySelector(s);
 const stage = $('#stage');
@@ -696,12 +696,15 @@ function summarize() {
   const linked = state.links.flatMap((l) => [l.a, l.b]);
   const rank = (n) => (n.kind === 'fusion' ? 0 : linked.includes(n.id) ? 1 : n.kind === 'child' ? 2 : 3);
   const top = ns.slice().sort((x, y) => rank(x) - rank(y)).map((n) => n.name);
-  return { text: text.trim(), names: top };
+  const made = ns.filter((n) => n.kind === 'fusion').map((n) => n.name);
+  const parents = {};
+  for (const n of ns) { const p = n.parent && ns.find((x) => x.id === n.parent); if (p) parents[n.name] = p.name; }
+  return { text: text.trim(), names: top, fusions: made, parents };
 }
 
 let crystalRun = 0;
 async function crystallize() {
-  const { text, names: top } = summarize();
+  const { text, names: top, fusions: made, parents } = summarize();
   if (top.length < 2) return;
   const run = ++crystalRun;
   flags.crystallized = true;
@@ -715,7 +718,7 @@ async function crystallize() {
   syncLinks();
   openOverlay('#result');
   updateChrome();
-  const res = await brain.crystallize({ summary: text, names: top });
+  const res = await brain.crystallize({ summary: text, names: top, fusions: made, parents });
   if (run !== crystalRun) return;
   title.classList.remove('thinking');
   title.textContent = res.title;
@@ -862,12 +865,7 @@ $('#again-btn').addEventListener('click', crystallize);
 $('#copy-btn').addEventListener('click', copyPrompt);
 $('#result-prompt').addEventListener('input', syncLinks);
 $('#intro-seed').addEventListener('click', () => closeOverlay($('#intro')));
-$('#intro-models').addEventListener('click', () => { closeOverlay($('#intro')); renderModels(); openOverlay('#ai-sheet'); });
-$('#intro-ai').addEventListener('click', () => {
-  closeOverlay($('#intro'));
-  if (brain.status.state === 'ready' || brain.status.state === 'loading' || !selectedModel) return;
-  startLoad(selectedModel);
-});
+$('#intro-ai').addEventListener('click', () => { closeOverlay($('#intro')); renderModels(); openOverlay('#ai-sheet'); });
 
 // ---------- boot ----------
 async function boot() {
@@ -880,27 +878,9 @@ async function boot() {
   [gpu, builtin] = await Promise.all([Brain.gpu(), Brain.builtin()]);
   const saved = localStorage.getItem(STORE.model); // 'off' = たねモードを選んだ
   selectedModel = usable(modelByKey(saved)) ? saved : defaultModel();
-  const def = modelByKey(selectedModel);
-  const introAi = $('#intro-ai');
-  if (!def) {
-    introAi.disabled = true;
-    introAi.firstChild.textContent = 'このブラウザではAIを読み込めません';
-    $('#intro-ai-size').textContent = '「たねモード」で遊べます';
-  } else if (def.kind === 'builtin' && builtin === 'available') {
-    introAi.firstChild.textContent = 'このまま始める';
-    $('#intro-ai-size').textContent = 'ブラウザ内蔵AIですぐ使えます（ダウンロード不要）';
-    $('#intro-seed').hidden = true;
-  } else if (def.kind === 'builtin') {
-    introAi.firstChild.textContent = 'ブラウザ内蔵AIを準備して始める';
-    $('#intro-ai-size').textContent = '初回だけブラウザがAIをダウンロードします';
-  } else {
-    $('#intro-ai-size').textContent = `${def.label}・${def.size}・Wi‑Fi推奨`;
-  }
-  // すぐ使えるものは聞かずに起動する: 前回選んだもの（キャッシュ済み）か、ダウンロード不要の内蔵AI
-  if (saved !== 'off') {
-    if (usable(modelByKey(saved))) brain.load(saved);
-    else if (builtin === 'available') brain.load('builtin');
-  }
+  $('#intro-ai').hidden = !MODELS.some(usable);
+  // 既定はAIなしの「たねモード」。AIは、前に自分で選んだときだけ自動で起動する
+  if (usable(modelByKey(saved))) brain.load(saved);
   if (!localStorage.getItem(STORE.seen)) { localStorage.setItem(STORE.seen, '1'); openOverlay('#intro'); }
 }
 boot();

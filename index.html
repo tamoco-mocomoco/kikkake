@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
   <main id="stage" aria-label="キャンバス。なぞると連想が生まれます">
@@ -87,10 +87,10 @@
         </li>
       </ul>
       <div class="intro-actions">
-        <button id="intro-ai" class="primary" type="button">ブラウザ内AIを読み込んで始める<small id="intro-ai-size">ふつう・約870MB・Wi‑Fi推奨</small></button>
-        <button id="intro-seed" class="ghost" type="button">まずはAIなしで試す</button>
+        <button id="intro-seed" class="primary" type="button">はじめる<small>待ち時間なし。AIを使わずに遊べます</small></button>
+        <button id="intro-ai" class="ghost" type="button">ブラウザ内のAIも使う</button>
       </div>
-      <p class="fine">AIはあなたのブラウザの中だけで動きます。描いた内容はどこにも送信されません。<button id="intro-models" class="link" type="button">モデルを選ぶ</button></p>
+      <p class="fine">すべてあなたのブラウザの中だけで動きます。描いた内容はどこにも送信されません。</p>
     </div>
   </section>
 
@@ -99,7 +99,7 @@
     <div class="card" role="dialog" aria-modal="true" aria-labelledby="ai-title">
       <button class="close-btn" type="button" data-close aria-label="閉じる">×</button>
       <h2 id="ai-title">AIの種類</h2>
-      <p class="lead small">AIはすべて端末の中で動きます。ブラウザ内蔵AIが使えるときはダウンロード不要、それ以外はモデルを最初の一度だけダウンロードします。準備中も「たねモード」で遊べます。</p>
+      <p class="lead small">AIなしの「たねモード」でもそのまま遊べます。AIを使うと、辞書にない言葉も出てきます。AIは端末の中で動き、ブラウザ内蔵AIならダウンロード不要、それ以外は最初の一度だけモデルをダウンロードします。</p>
       <div id="ai-warning" class="warning" hidden></div>
       <div id="model-list" class="model-list" role="radiogroup" aria-label="モデル"></div>
       <div id="ai-progress" class="progress" hidden><div class="bar"><i></i></div><span></span></div>
@@ -127,6 +127,6 @@
     </div>
   </section>
 
-  <script type="module" src="js/main.js?v=2"></script>
+  <script type="module" src="js/main.js?v=3"></script>
 </body>
 </html>

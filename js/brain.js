@@ -1,8 +1,8 @@
 // Brain: 連想を生む窓口。3つの頭脳を同じインターフェースで扱う
 //   builtin : ブラウザ内蔵AI (Chrome などの Prompt API)。ダウンロード不要でいちばん早い
 //   webllm  : WebLLM (WebGPU) でモデルをダウンロードして端末上で実行
-//   seed    : AIなしの「たねモード」（内蔵の連想辞書）
-import { seedSpawn, seedDeepen, seedFuse, emojiFor, pick, RELATIONS } from './seeds.js?v=2';
+//   seed    : AIなしの「たねモード」（言葉のネットワークをたどる。seeds.js / lexicon.js）
+import { seedSpawn, seedDeepen, seedFuse, seedRelate, seedCrystal, emojiFor } from './seeds.js?v=3';
 
 const WEBLLM_URL = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm';
 const PARALLEL = 10; // モデルのダウンロード並列数（WebLLM標準の4より回線を使い切れる）
@@ -459,7 +459,7 @@ export class Brain {
   /** タップ → n個の深掘り */
   deepen({ name, lineage, avoid, n }, onItem) {
     const fill = (got) => {
-      const rest = seedDeepen(name, n - got.length, [...avoid, ...got.map((g) => g.name)]);
+      const rest = seedDeepen(name, n - got.length, [...avoid, ...got.map((g) => g.name)], lineage);
       rest.forEach(onItem);
     };
     if (this.mode !== 'llm') return delay(350).then(() => fill([]));
@@ -488,7 +488,7 @@ export class Brain {
 
   /** つなぐ → 関係のひとこと */
   relate({ a, b }) {
-    if (this.mode !== 'llm') return delay(300).then(() => pick(RELATIONS));
+    if (this.mode !== 'llm') return delay(300).then(() => seedRelate(a, b));
     return this._enqueue(async () => {
       try {
         const text = await this._chat(PROMPTS.relate({ a, b }), { maxTokens: 28, temperature: 0.8, onText: (t) => t.trimStart().includes('\n') });
@@ -496,16 +496,13 @@ export class Brain {
         const label = cleanName(line.replace(/^.*(→|->)\s*/, ''), 18);
         if (looksJapanese(label)) return label;
       } catch (e) { console.warn('[kikkake] relate fallback', e); }
-      return pick(RELATIONS);
+      return seedRelate(a, b);
     });
   }
 
   /** キッカケにする → タイトルと「やりたいこと」 */
-  crystallize({ summary, names }) {
-    const fallback = () => ({
-      title: `${names[0]}から始めるキッカケ`.slice(0, 26),
-      wish: `${names.slice(0, 4).map((x) => `「${x}」`).join('')}から連想を広げて、自分らしい楽しみ方やアイデアを見つけたいです。`,
-    });
+  crystallize({ summary, names, fusions = [], parents = {} }) {
+    const fallback = () => seedCrystal({ names, fusions, parents });
     if (this.mode !== 'llm' || !names.length) return delay(400).then(fallback);
     return this._enqueue(async () => {
       try {
