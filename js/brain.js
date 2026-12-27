@@ -2,7 +2,7 @@
 //   builtin : ブラウザ内蔵AI (Chrome などの Prompt API)。ダウンロード不要でいちばん早い
 //   webllm  : WebLLM (WebGPU) でモデルをダウンロードして端末上で実行
 //   seed    : AIなしの「たねモード」（言葉のネットワークをたどる。seeds.js / lexicon.js）
-import { seedSpawn, seedDeepen, seedFuse, seedRelate, seedCrystal, emojiFor } from './seeds.js?v=4';
+import { seedSpawn, seedDeepen, seedFuse, seedRelate, seedCrystal, seedGuide, seedAround, seedRemake, emojiFor } from './seeds.js?v=5';
 
 const WEBLLM_URL = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm';
 const PARALLEL = 10; // モデルのダウンロード並列数（WebLLM標準の4より回線を使い切れる）
@@ -78,7 +78,8 @@ const RULES = `ルール:
 const chat = (...turns) => turns.map((content, i) => ({ role: i % 2 ? 'assistant' : 'user', content }));
 
 // お手本に出した言葉は、そのまま返ってきても採用しない
-const SHOT_WORDS = ['風鈴', 'スイカ割り', '花火大会', 'ランドセル', '放課後の教室', '弾き語りライブ', '夜のプレイリスト', 'ピアノの練習', 'スパイスカレー作り', 'キャンプのカレー', 'カレー屋めぐり'];
+const SHOT_WORDS = ['風鈴', 'スイカ割り', '花火大会', 'ランドセル', '放課後の教室', '弾き語りライブ', '夜のプレイリスト', 'ピアノの練習', 'スパイスカレー作り', 'キャンプのカレー', 'カレー屋めぐり',
+  'ジグソーパズル', 'クッキー作り', '映画マラソン', '近所の銭湯めぐり', '無料の足湯', 'おうちで入浴剤'];
 
 export const PROMPTS = {
   spawn: ({ mood, domain, avoid, n }) => chat(
@@ -105,6 +106,20 @@ ${RULES}
     '「カレー」を具体的に3つ',
     '🍛 スパイスカレー作り\n🏕️ キャンプのカレー\n🥄 カレー屋めぐり',
     `「${name}」を具体的に${n}つ${lineage.length ? `\n（${lineage.join(' → ')} → ${name} という流れ）` : ''}${avoid.length ? `\n使わない言葉: ${avoid.join('、')}` : ''}`,
+  ),
+
+  // 長押しのひとこと指示。focus: 指示をつけた言葉 / around: 近くにある言葉
+  guide: ({ text, focus, around, avoid, n }) => chat(
+    `連想ゲームです。リクエストに合う、絵に描ける具体的なモノ・場所・できごとを答えてください。
+
+${RULES}
+
+リクエスト: 雨の日に家でできること
+3つ`,
+    '🧩 ジグソーパズル\n🍪 クッキー作り\n🎬 映画マラソン',
+    'もとの言葉: 温泉\n近くにある言葉: ねこ、冬\nリクエスト: もっと安く楽しみたい\n3つ',
+    '🛁 近所の銭湯めぐり\n🦶 無料の足湯\n🧖 おうちで入浴剤',
+    `${focus ? `もとの言葉: ${focus}\n` : ''}${around.length ? `近くにある言葉: ${around.join('、')}\n` : ''}リクエスト: ${text}${avoid.length ? `\n使わない言葉: ${avoid.join('、')}` : ''}\n${n}つ`,
   ),
 
   fuse: ({ names }) => chat(
@@ -441,16 +456,16 @@ export class Brain {
   }
 
   /** スワイプ → n個の連想 */
-  spawn({ mood, domain, domains, avoid, n }, onItem) {
+  spawn({ mood, domain, domains, avoid, n, theme = '' }, onItem) {
     const fill = (got) => {
-      const rest = seedSpawn(domains, n - got.length, [...avoid, ...got.map((g) => g.name)]);
+      const rest = seedSpawn(domains, n - got.length, [...avoid, ...got.map((g) => g.name)], theme);
       rest.forEach(onItem);
     };
     if (this.mode !== 'llm') return delay(350).then(() => fill([]));
     return this._enqueue(async () => {
       let got = [];
       try {
-        got = await this._items(PROMPTS.spawn({ mood, domain, avoid: avoid.slice(-12), n }), n, avoid, onItem, 30 * n);
+        got = await this._items(PROMPTS.spawn({ mood, domain: theme || domain, avoid: avoid.slice(-12), n }), n, avoid, onItem, 30 * n);
       } catch (e) { console.warn('[kikkake] spawn fallback', e); }
       fill(got);
     });
@@ -469,6 +484,54 @@ export class Brain {
         got = await this._items(PROMPTS.deepen({ name, lineage, avoid: avoid.slice(-12), n }), n, avoid, onItem, 30 * n);
       } catch (e) { console.warn('[kikkake] deepen fallback', e); }
       fill(got);
+    });
+  }
+
+  /** 長押しのひとこと指示 → n個。text が空なら、近くの言葉だけを手がかりにする */
+  guide({ text = '', focus = null, around = [], lineage = [], avoid, n }, onItem) {
+    const fill = (got) => {
+      const rest = seedGuide({ text, focus, around, lineage, n: n - got.length, avoid: [...avoid, ...got.map((g) => g.name)] });
+      rest.forEach(onItem);
+    };
+    if (this.mode !== 'llm') return delay(350).then(() => fill([]));
+    return this._enqueue(async () => {
+      let got = [];
+      try {
+        const prompt = PROMPTS.guide({ text: text || '近くにある言葉どうしをつなぐもの', focus, around, avoid: avoid.slice(-12), n });
+        got = await this._items(prompt, n, [...avoid, text, focus, ...around].filter(Boolean), onItem, 30 * n);
+      } catch (e) { console.warn('[kikkake] guide fallback', e); }
+      fill(got);
+    });
+  }
+
+  /** まわりと混ぜて深める → n個 */
+  around({ name, around = [], lineage = [], avoid, n }, onItem) {
+    const fill = (got) => {
+      const rest = seedAround({ name, around, lineage, n: n - got.length, avoid: [...avoid, ...got.map((g) => g.name)] });
+      rest.forEach(onItem);
+    };
+    if (this.mode !== 'llm') return delay(350).then(() => fill([]));
+    return this._enqueue(async () => {
+      let got = [];
+      try {
+        const prompt = PROMPTS.guide({ text: `「${name}」と近くにある言葉を結びつけて、具体的に`, focus: name, around, avoid: avoid.slice(-12), n });
+        got = await this._items(prompt, n, [...avoid, name, ...around], onItem, 30 * n);
+      } catch (e) { console.warn('[kikkake] around fallback', e); }
+      fill(got);
+    });
+  }
+
+  /** まわりに合わせて作り直す → 置きかえる1個 */
+  remake({ name, around = [], avoid }) {
+    const fallback = () => seedRemake({ name, around, avoid });
+    if (this.mode !== 'llm') return delay(350).then(fallback);
+    return this._enqueue(async () => {
+      try {
+        const text = around.length ? `近くにある言葉と相性がよい、「${name}」とは別のもの` : `「${name}」に近いけれど別のもの`;
+        const got = await this._items(PROMPTS.guide({ text, focus: null, around, avoid: [...avoid.slice(-12), name], n: 1 }), 1, [...avoid, name, ...around], () => {}, 30);
+        if (got[0]) return got[0];
+      } catch (e) { console.warn('[kikkake] remake fallback', e); }
+      return fallback();
     });
   }
 
@@ -501,8 +564,8 @@ export class Brain {
   }
 
   /** キッカケにする → タイトルと「やりたいこと」 */
-  crystallize({ summary, names, fusions = [], parents = {} }) {
-    const fallback = () => seedCrystal({ names, fusions, parents });
+  crystallize({ summary, names, fusions = [], parents = {}, asks = [] }) {
+    const fallback = () => seedCrystal({ names, fusions, parents, asks });
     if (this.mode !== 'llm' || !names.length) return delay(400).then(fallback);
     return this._enqueue(async () => {
       try {

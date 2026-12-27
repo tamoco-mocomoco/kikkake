@@ -5,8 +5,9 @@
 //   ずらし   … 時間・大きさ・五感・問いなどの切り口で見方を変える（100年後の温泉）
 //   飛躍     … 遠いジャンルの言葉とぶつける（ロボットのための温泉）
 //   具体化   … だれと・いつ・どこで・何にする、を足していく（家族と / 物語にする）
+// 長押しのメニュー（ひとこと指示・まわりと混ぜる・作り直す）は、文章や近くの言葉を手がかりに選ぶ。
 // 最近出した言葉と切り口は覚えておき、まだ出していないものを優先する。
-import { CONCEPTS, DOMAINS, WORDS } from './lexicon.js?v=4';
+import { CONCEPTS, DOMAINS, WORDS } from './lexicon.js?v=5';
 
 export { DOMAINS };
 
@@ -211,14 +212,22 @@ function core(name) {
 }
 
 // ---------- 広げる ----------
-/** スワイプ: ムードのジャンルを中心に、3つに1つは別ジャンルへ寄り道する */
-export function seedSpawn(domains, n, avoid = []) {
+/**
+ * スワイプ: ムードのジャンルを中心に、3つに1つは別ジャンルへ寄り道する。
+ * theme（長押しで書いたテーマ）があるときは、3つに2つをその話題から出す。
+ */
+export function seedSpawn(domains, n, avoid = [], theme = '') {
   const taken = new Set(avoid.map(norm));
   const all = Object.keys(DOMAINS);
   const main = shuffled(domains.filter((d) => DOMAINS[d]));
+  const themed = theme ? ranked(poolFor(readText(theme), true)) : [];
   const out = [];
   for (let i = 0; i < n; i++) {
-    const detour = !main.length || i % 3 === 2;
+    if (themed.length && i % 3 !== 2) {
+      const name = themed.find((x) => !taken.has(norm(x)));
+      if (name) { taken.add(norm(name)); touch(`w:${name}`); out.push({ emoji: WORDS.get(name).emoji, name }); continue; }
+    }
+    const detour = !main.length || (i % 3 === 2 && !themed.length);
     const order = detour
       ? [...shuffled(all.filter((d) => !main.includes(d))), ...main]
       : [main[(i - Math.floor(i / 3)) % main.length], ...shuffled(all)];
@@ -453,10 +462,10 @@ export function seedRelate(a, b) {
 const quote = (list) => list.map((x) => `「${x}」`).join('');
 
 /**
- * @param {{names:string[], fusions?:string[], parents?:Record<string,string>}} p
- *   names: 手をかけた順の言葉 / fusions: 囲んで生まれたアイデア / parents: 言葉 → 親の言葉
+ * @param {{names:string[], fusions?:string[], parents?:Record<string,string>, asks?:string[]}} p
+ *   names: 手をかけた順の言葉 / fusions: 囲んで生まれたアイデア / parents: 言葉 → 親の言葉 / asks: 長押しで書いた指示
  */
-export function seedCrystal({ names = [], fusions = [], parents = {} }) {
+export function seedCrystal({ names = [], fusions = [], parents = {}, asks: wants = [] }) {
   const plain = names.filter((n) => !CHIP_BY_NAME.has(n));
   // 具体化（家族と・物語にする など）は、それがぶら下がっている言葉の条件として扱う
   const ownerOf = (n) => {
@@ -483,10 +492,261 @@ export function seedCrystal({ names = [], fusions = [], parents = {} }) {
     ? `「${subject}」${make.particle}${make.tai}たいです。`
     : pick([`「${subject}」というイメージが気になっています。`, `「${subject}」から何か始めてみたいです。`, `いま「${subject}」にいちばん心が動いています。`]);
   let wish = opening;
+  if (wants.length) wish += `${quote(wants.slice(-2))}という方向で考えています。`;
   if (scene.length) wish += `条件は${quote(scene)}です。`;
   if (hints.length) wish += `${quote(hints)}もヒントになりそうです。`;
   wish += asks.length ? `特に${quote(asks)}を知りたいです。` : pick(['自分に合った楽しみ方と、最初の一歩を見つけたいです。', 'どう形にできるか、いっしょに考えてほしいです。', 'まず何から手をつけるとよいか知りたいです。']);
   return { title, wish };
+}
+
+// ---------- 長押し: ひとこと指示・まわりの言葉を手がかりにする ----------
+// AIなしでは文章の意味まではわからないので、ふくまれている辞書の言葉・ジャンル・
+// 「どこ／だれと／なぜ」などの手がかりを拾って反映する。
+const DOMAIN_CUES = [
+  ['食べもの', /食|料理|ごはん|グルメ|おいし|飲み|スイーツ|カフェ/],
+  ['旅', /旅|観光|おでかけ|お出かけ|出かけ|遠出/],
+  ['自然', /自然|アウトドア|外で|景色/],
+  ['いきもの', /動物|いきもの|生きもの|生き物|ペット/],
+  ['音と遊び', /音楽|遊|あそ|ゲーム|趣味|楽器/],
+  ['つくる', /作|つく|創|手づくり|工作|DIY/i],
+  ['仕事と学び', /仕事|勉強|学|キャリア|ビジネス/],
+  ['暮らし', /暮らし|生活|おうち|家で|家の|家事|部屋/],
+  ['からだ', /運動|スポーツ|体を|からだ|健康/],
+  ['未来と宇宙', /未来|宇宙|SF|テクノロジー|技術|科学/i],
+  ['人と気持ち', /友|家族|恋|気持ち|感情|人間関係|仲間/],
+  ['まちと乗りもの', /街|まち|町|乗りもの|乗り物|都会|近所/],
+  ['ふしぎと物語', /ふしぎ|不思議|物語|ファンタジー|魔法|おとぎ|こわい|怖/],
+  ['季節と行事', /季節|行事|イベント|お祝い|記念/],
+];
+const KIND_CUES = [['p', /場所|どこ|スポット|行き先|行ける/], ['h', /だれ|誰|キャラ|人物/], ['a', /こと|体験|やりたい|できる|遊び方/],
+  ['t', /もの|モノ|グッズ|道具|アイテム|プレゼント/], ['e', /いつ|とき|イベント|行事/], ['f', /気持ち|気分|感情/]];
+const STYLE_CUES = [
+  [['who'], /だれと|誰と|いっしょ|一緒/], [['when'], /いつ/], [['where'], /どこで/],
+  [['ask'], /質問|問い|なぜ|どうして|[?？]/], [['make'], /形に|作品|まとめ|何にする|発表/],
+  [['who', 'when', 'where', 'how'], /具体|くわしく|詳しく|細かく|現実|実際/], [['mood'], /雰囲気|トーン/],
+];
+const WILD_CUE = /逆|反対|ちがう|違う|別の|変な|へんな|意外|おもしろ|面白|ありえない/;
+// 条件の言い回し → 具体化の言葉（「もっと安く」→ お金をかけずに）
+const COND_CUES = [
+  [/安|お金|無料|節約/, 'お金をかけずに'], [/手軽|かんたん|簡単|気軽|スマホ/, 'スマホひとつで'], [/ゆっくり|のんびり/, 'ゆっくり'], [/こっそり|内緒/, 'こっそり'],
+  [/みんな|大勢|巻きこ/, 'みんなを巻きこんで'], [/手づくり|手作り|自分で/, '手づくりで'], [/初心者|はじめて|初めて|ゼロ/, 'ゼロから'],
+  [/ひとり|一人|ソロ/, 'ひとりで'], [/子ども|子供|こども/, '子どもと'], [/家族/, '家族と'], [/友/, '友だちと'], [/ペット|犬|猫/, 'ペットと'],
+  [/祖父|祖母|おじいちゃん|おばあちゃん/, '祖父母と'], [/恋人|夫|妻|パートナー|大切な人/, '大切な人と'], [/近所/, 'ご近所さんと'],
+  [/週末|休日|土日/, '今度の週末に'], [/朝/, '朝いちばんに'], [/夜/, '真夜中に'], [/雨/, '雨の日に'], [/短|すぐ|5分|すきま|スキマ/, '5分だけ'],
+  [/毎日|習慣|続け/, '毎日すこしずつ'], [/仕事のあと|帰り/, '仕事のあとに'], [/家で|おうち|室内|インドア/, '家の中で'], [/オンライン|リモート|ネット/, 'オンラインで'],
+  [/笑|わら|おもしろ|面白/, 'わらえる感じで'], [/ほっと|癒|リラックス|落ち着/, 'ほっとする感じで'], [/感動|泣/, 'じーんとくる感じで'], [/驚|びっくり|サプライズ/, 'びっくりさせたい'],
+  [/まじめ|真剣|本気/, 'まじめに'], [/かっこ/, 'かっこよく'], [/なつかし|懐かし|レトロ/, 'なつかしく'], [/にぎやか|派手|盛り上/, 'にぎやかに'], [/シンプル|ミニマル/, 'シンプルに'],
+];
+const KANJI = /\p{sc=Han}/u;
+const HIRA_ONLY = /^[\p{sc=Hiragana}ー]+$/u;
+const KANA_ONLY = /^[\p{sc=Hiragana}\p{sc=Katakana}ー]+$/u;
+const AFTER_NOUN = /^[とのをがはにでもへや、。！？!?\s　]/;
+
+/** 文章にふくまれている辞書の言葉を、長いものから拾う */
+function wordsIn(text) {
+  const found = [];
+  let rest = text;
+  for (const n of WORD_NAMES) {
+    const i = rest.indexOf(n);
+    if (i < 0) continue;
+    // 「から」「あわ」のような短いひらがなは、文の一部に誤って当たりやすい
+    if (len(n) <= 3 && HIRA_ONLY.test(n) && !CONCEPTS.has(n)) continue;
+    if (len(n) <= 2 && KANA_ONLY.test(n)) { const next = rest.slice(i + n.length); if (next && !AFTER_NOUN.test(next)) continue; }
+    if (n === 'そば' && rest[i + 2] === 'に') continue; // 「そばにいる」
+    found.push(WORDS.get(n));
+    rest = rest.split(n).join('　');
+  }
+  // 1文字の見出し語（海・山・夏など）は、熟語の一部でないときだけ
+  for (const c of CONCEPTS.values()) {
+    if (len(c.name) !== 1) continue;
+    const i = rest.indexOf(c.name);
+    if (i < 0 || KANJI.test(rest[i - 1] || '') || KANJI.test(rest[i + 1] || '')) continue;
+    found.push(WORDS.get(c.name));
+  }
+  return found;
+}
+
+function readText(text = '') {
+  return {
+    hits: wordsIn(text),
+    domains: DOMAIN_CUES.filter(([, re]) => re.test(text)).map(([d]) => d),
+    kinds: new Set(KIND_CUES.filter(([, re]) => re.test(text)).map(([k]) => k)),
+    cats: [...new Set(STYLE_CUES.filter(([, re]) => re.test(text)).flatMap(([c]) => c))],
+    conds: COND_CUES.filter(([re]) => re.test(text)).map(([, name]) => CHIP_BY_NAME.get(name)).filter(Boolean),
+    wild: WILD_CUE.test(text),
+  };
+}
+
+/** 文章の手がかりに合う言葉 → 点数 */
+function poolFor(read, withHits = false) {
+  const score = new Map();
+  const bump = (name, s) => score.set(name, (score.get(name) || 0) + s);
+  for (const w of read.hits) { if (withHits) bump(w.name, 3.5); for (const l of w.links) bump(l, 3); }
+  for (const d of read.domains) for (const n of DOMAINS[d]) bump(n, 2);
+  if (read.kinds.size) for (const c of CONCEPTS.values()) if (read.kinds.has(c.kind)) bump(c.name, 1); // 「場所」「こと」などの指定
+  for (const [name, s] of score) if (read.kinds.has(WORDS.get(name).kind)) score.set(name, s + 1.5);
+  return score;
+}
+
+/** 点数の高い順。同じ点数なら、まだ出していないものを先に */
+const ranked = (score) => freshFirst([...score.keys()], (x) => `w:${x}`).sort((a, b) => score.get(b) - score.get(a));
+
+/** 2つの言葉を、種類に合う形でひとつの名前にする（もと x に y を足す） */
+function blend(x, y) {
+  const table = (LEAPS[x.kind] || LEAP_DEFAULT)[y.kind] || LEAP_DEFAULT[y.kind] || [(a, b) => `${b}と${a}`];
+  return shuffled(table).map((f) => f(x.text, y.text)).find((nm) => len(nm) <= 14) || null;
+}
+
+const wordOf = (name) => WORDS.get(name) || baseOf(name);
+
+/**
+ * ひとこと指示: 文章の手がかり（言葉・ジャンル・種類・切り口）に合うものを返す
+ * @param {{text:string, focus?:string|null, around?:string[], n:number, avoid?:string[], lineage?:string[]}} p
+ *   focus: 指示をつけた言葉（何もない所なら null） / around: 近くにある言葉
+ */
+export function seedGuide({ text = '', focus = null, around = [], n, avoid = [], lineage = [] }) {
+  if (n <= 0) return [];
+  const read = readText(text);
+  const taken = new Set([...avoid, text, focus, ...lineage].filter(Boolean).map(norm));
+  const out = [];
+  const add = (emoji, nm) => {
+    if (!nm || len(nm) > 14 || taken.has(norm(nm))) return false;
+    taken.add(norm(nm));
+    out.push({ emoji, name: nm });
+    return true;
+  };
+  const f = focus ? core(focus) : null;
+  const fw = focus ? wordOf(focus) : null;
+  const pool = poolFor(read);
+  // もとの言葉・近くの言葉にもつながるものを上に
+  if (fw) for (const l of fw.links) if (pool.has(l)) pool.set(l, pool.get(l) + 4);
+  for (const a of around) { const w = wordOf(a); if (w) for (const l of w.links) if (pool.has(l) || !text) pool.set(l, (pool.get(l) || 0) + 1); }
+  const list = ranked(pool);
+  const usedCats = new Set();
+
+  const gens = {
+    word() {
+      for (const nm of list) if (add(WORDS.get(nm).emoji, nm)) { touch(`w:${nm}`); return true; }
+      return false;
+    },
+    hit() { // 指示に出てきた言葉そのもの。もとの言葉があるときは、それと組み合わせる
+      for (const w of read.hits) {
+        if (f) { if (f.text !== w.name && add(w.emoji, blend(f, { text: len(w.name) <= 7 ? w.name : core(w.name).text, kind: w.kind }))) return true; }
+        else if (add(w.emoji, w.name)) return true;
+      }
+      return false;
+    },
+    cond() { // 「もっと安く」→ お金をかけずに温泉
+      for (const c of read.conds) if (add(c.emoji, f ? `${c.name}${f.text}` : c.name)) return true;
+      return false;
+    },
+    wild() { // 「意外な」: もとの言葉がないときは、遠い言葉どうしをぶつける
+      const far = freshFirst([...CONCEPTS.values()].filter((c) => len(c.name) <= 5 && !taken.has(norm(c.name))), (c) => `w:${c.name}`);
+      const a = far[0], b = far.find((c) => c.domain !== a.domain);
+      if (!a || !b || !add(b.emoji, blend({ text: a.name, kind: a.kind }, { text: b.name, kind: b.kind }))) return false;
+      touch(`w:${a.name}`); touch(`w:${b.name}`);
+      return true;
+    },
+    chip() {
+      for (const cat of [...read.cats.filter((c) => !usedCats.has(c)), ...read.cats]) {
+        for (const c of freshFirst(CHIPS_BY_CAT[cat], (x) => `c:${x.name}`)) {
+          if (add(c.emoji, c.name)) { usedCats.add(cat); touch(`c:${c.name}`); return true; }
+        }
+      }
+      return false;
+    },
+  };
+
+  const found = list.length > 0 || read.hits.length > 0;
+  let plan;
+  if (found) {
+    plan = ['hit', ...Array(Math.max(n - 1, 0)).fill('word')];
+    if (read.cats.length && n >= 2) plan[n - 1] = 'chip';
+  } else if (read.cats.length) plan = Array(n).fill('chip');
+  else plan = [];
+  if (f && read.conds.length) plan.unshift('cond');
+  if (read.wild) { if (f) plan = plan.slice(0, Math.max(n - 1, 0)); else plan = [...plan.slice(0, Math.max(n - 2, 0)), 'wild', 'wild']; } // もとの言葉があれば、下のずらし・飛躍にまかせる
+  for (const step of plan) {
+    if (out.length >= n) break;
+    if (!gens[step]() && found) gens.word();
+  }
+  // 手がかりが足りないぶんは、もとの言葉（なければ指示そのもの）を深掘りして補う
+  if (out.length < n) {
+    const subject = focus || (len(text) <= 7 ? text : null);
+    const rest = subject
+      ? seedDeepen(subject, n - out.length, [...taken], lineage)
+      : ['ask', 'make', 'who', 'where'].slice(0, n - out.length).map((cat) => {
+        const c = freshFirst(CHIPS_BY_CAT[cat], (x) => `c:${x.name}`).find((x) => !taken.has(norm(x.name)));
+        touch(`c:${c.name}`);
+        return { emoji: c.emoji, name: c.name };
+      });
+    out.push(...rest);
+  }
+  return out.slice(0, n);
+}
+
+/** まわりと混ぜて深める: 近くの言葉と組み合わせた形と、両方につながる言葉を返す */
+export function seedAround({ name, around = [], n, avoid = [], lineage = [] }) {
+  if (n <= 0) return [];
+  const taken = new Set([...avoid, name, ...lineage].map(norm));
+  const out = [];
+  const add = (emoji, nm) => {
+    if (!nm || len(nm) > 14 || taken.has(norm(nm))) return false;
+    taken.add(norm(nm));
+    out.push({ emoji, name: nm });
+    return true;
+  };
+  const f = core(name);
+  const fw = wordOf(name);
+  const conds = around.map((a) => CHIP_BY_NAME.get(a)).filter(Boolean);
+  const near = shuffled(around.filter((a) => !CHIP_BY_NAME.has(a)).map((a) => ({ c: core(a), w: wordOf(a) })).filter((x) => x.c.text !== f.text));
+  const score = new Map();
+  for (const x of near) if (x.w) for (const l of x.w.links) score.set(l, (score.get(l) || 0) + 1 + (fw?.links.has(l) ? 3 : 0));
+  const list = ranked(score);
+  let turn = 0;
+
+  const gens = {
+    blend() { // 「ねこのいる温泉」のように、近くの言葉を足した形
+      for (let k = 0; k < near.length; k++) {
+        const x = near[turn++ % near.length];
+        if (add(emojiFor(x.c.text), blend(f, x.c))) return true;
+      }
+      return false;
+    },
+    bridge() { // もとの言葉と近くの言葉を橋わたしする言葉
+      for (const nm of list) if (add(WORDS.get(nm).emoji, nm)) { touch(`w:${nm}`); return true; }
+      return false;
+    },
+    cond() { // 近くにある条件（家族と・物語にする など）を重ねる
+      for (const c of shuffled(conds)) {
+        if (add(c.emoji, c.cat === 'make' ? `${f.text}${c.particle}${c.name}` : `${c.name}${f.text}`)) return true;
+      }
+      return false;
+    },
+  };
+  const plan = ['blend', 'bridge', conds.length ? 'cond' : 'blend'];
+  for (let i = 0; out.length < n && i < n * 2; i++) {
+    const step = plan[i % plan.length];
+    if (!gens[step]()) ['blend', 'bridge', 'cond'].some((b) => b !== step && gens[b]());
+    if (i >= n && out.length === 0) break;
+  }
+  if (out.length < n) out.push(...seedDeepen(name, n - out.length, [...taken], lineage));
+  return shuffled(out.slice(0, n));
+}
+
+/** まわりに合わせて作り直す: 近くの言葉からいちばん多くつながる言葉に置きかえる */
+export function seedRemake({ name, around = [], avoid = [] }) {
+  const taken = new Set([...avoid, name].map(norm));
+  const score = new Map();
+  for (const a of around) {
+    const w = wordOf(a);
+    if (w) for (const l of w.links) if (!taken.has(norm(l))) score.set(l, (score.get(l) || 0) + 1 + (CONCEPTS.has(l) ? 0.5 : 0));
+  }
+  const hit = ranked(score)[0];
+  if (hit) { touch(`w:${hit}`); return { emoji: WORDS.get(hit).emoji, name: hit }; }
+  // 近くに手がかりがないとき: 同じジャンルの別の言葉
+  const home = CONCEPTS.get(name)?.domain || CONCEPTS.get(wordOf(name)?.name)?.domain;
+  return seedSpawn(home ? [home] : [pick(Object.keys(DOMAINS))], 1, [...taken])[0];
 }
 
 export function emojiFor(name) {

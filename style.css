@@ -77,6 +77,7 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 .node.kind-seed { --size: 84px; }
 .node.kind-child { --size: 70px; }
 .node.kind-fusion { --size: 100px; }
+.node.kind-note { --size: 62px; }
 
 .node .pop { position: absolute; left: 0; top: 0; animation: pop .55s cubic-bezier(.3, 1.6, .5, 1) both; }
 .node .blob {
@@ -118,7 +119,7 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
   content: ""; position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; border-radius: 50%;
   background: hsl(var(--h) 70% 65%); animation: pulse .9s ease-in-out infinite;
 }
-.node.target .blob, .node.lifted .blob { scale: 1.12; box-shadow: inset 0 -7px 0 hsl(var(--h) 75% 79%), 0 0 0 4px var(--ink); }
+.node.target .blob, .node.lifted .blob, .node.picked .blob { scale: 1.12; box-shadow: inset 0 -7px 0 hsl(var(--h) 75% 79%), 0 0 0 4px var(--ink); }
 .node.busy .blob { animation: wiggle .5s ease-in-out infinite; }
 .node.leaving { transition: opacity .25s, transform .25s; opacity: 0; }
 
@@ -141,6 +142,18 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 .empty-dot { fill: var(--accent); offset-path: path("M18 62 C60 10 96 84 130 44 S186 20 204 34"); animation: travel 2.8s ease-in-out infinite; }
 @keyframes draw { 0% { stroke-dashoffset: 260; } 60%, 100% { stroke-dashoffset: 0; } 100% { opacity: 0; } }
 @keyframes travel { 0% { offset-distance: 0%; opacity: 0; } 8% { opacity: 1; } 60% { offset-distance: 100%; opacity: 1; } 80%, 100% { offset-distance: 100%; opacity: 0; } }
+
+.node.near .blob { box-shadow: inset 0 -7px 0 hsl(var(--h) 75% 79%), 0 0 0 3px var(--accent); }
+/* 長押しで書いた指示 */
+.node.kind-note .blob {
+  background: var(--card); border: 2px solid var(--ink); border-radius: 50% 50% 50% 16%;
+  box-shadow: 0 3px 0 var(--ink); font-size: 26px; animation: none;
+}
+.node.kind-note.picked .blob, .node.kind-note.lifted .blob, .node.kind-note.target .blob { box-shadow: 0 3px 0 var(--ink), 0 0 0 4px var(--accent); }
+.node.kind-note .name {
+  white-space: normal; text-align: center; max-width: 150px; border-radius: 12px;
+  background: var(--ink); color: var(--paper); font-size: 12px; padding: 3px 9px;
+}
 
 /* ---------- chrome ---------- */
 #top {
@@ -168,6 +181,24 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 .chip[data-state="ready"] .chip-dot { background: var(--teal); }
 .chip[data-state="loading"] .chip-dot { background: var(--accent); animation: pulse .9s ease-in-out infinite; }
 .chip[data-state="error"] .chip-dot { background: #D43B3B; }
+
+.theme-chip {
+  position: fixed; z-index: 5; left: 50%; top: calc(58px + var(--safe-t)); transform: translateX(-50%);
+  max-width: 88vw; height: 32px; padding: 0 10px 0 12px; border-radius: 999px;
+  background: var(--ink); color: var(--paper); font-size: 12px; font-weight: 700;
+  display: inline-flex; align-items: center; gap: 7px;
+}
+.theme-chip span { opacity: .7; flex: none; }
+.theme-chip b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.theme-chip i { font-style: normal; font-size: 16px; line-height: 1; opacity: .8; flex: none; }
+
+/* 長押しの手ごたえ */
+#press {
+  position: fixed; z-index: 6; left: 0; top: 0; width: 92px; height: 92px; margin: -46px 0 0 -46px;
+  border-radius: 50%; border: 4px solid var(--accent); pointer-events: none; opacity: 0; scale: .35;
+}
+#press.on { animation: press .36s .12s ease-out forwards; }
+@keyframes press { from { opacity: .25; scale: .35; } to { opacity: .9; scale: 1; } }
 
 #mood {
   position: fixed; z-index: 4; left: 0; top: 0; pointer-events: none;
@@ -221,6 +252,39 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 }
 #toast.show { opacity: 1; translate: 0 0; }
 
+/* ---------- 長押しメニュー ---------- */
+.menu-layer { position: fixed; inset: 0; z-index: 15; -webkit-user-select: text; user-select: text; }
+.menu {
+  position: absolute; width: min(300px, calc(100vw - 16px)); display: grid; gap: 8px; padding: 12px;
+  background: var(--card); border: 2px solid var(--ink); border-radius: 20px; box-shadow: 0 5px 0 var(--ink), var(--shadow);
+  animation: rise .22s cubic-bezier(.2, 1.2, .4, 1) both;
+}
+.menu.typing { top: calc(62px + var(--safe-t)) !important; }
+.menu-title { margin: 0; font-size: 15px; font-weight: 900; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-near { margin: -4px 0 0; font-size: 11px; line-height: 1.5; color: var(--ink-soft); }
+.menu-btn {
+  display: flex; align-items: center; gap: 9px; width: 100%; min-height: 44px; padding: 6px 12px;
+  border: 2px solid var(--ink); border-radius: 14px; background: var(--paper); font-size: 14px; text-align: left;
+}
+.menu-btn b { font-weight: 900; }
+.menu-btn span { font-size: 18px; line-height: 1; }
+.menu-btn:active:not(:disabled) { background: var(--paper-2); }
+.menu-btn:disabled { opacity: .4; cursor: default; }
+.menu-form { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+.menu-form label { grid-column: 1 / -1; font-size: 12px; font-weight: 700; color: var(--ink-soft); }
+.menu-form input {
+  min-width: 0; height: 44px; font: inherit; font-size: 16px; color: var(--ink);
+  background: var(--paper); border: 2px solid var(--ink); border-radius: 14px; padding: 0 12px;
+  -webkit-user-select: text; user-select: text;
+}
+.menu-form input:focus { outline: 3px solid hsl(12 100% 80%); outline-offset: 1px; }
+.menu-send {
+  height: 44px; padding: 0 14px; border-radius: 14px; border: 2px solid var(--ink);
+  background: var(--accent); color: #fff; font-size: 14px; font-weight: 900;
+}
+.menu-note { margin: 0; font-size: 11px; line-height: 1.6; color: var(--ink-soft); }
+.menu-note:empty { display: none; }
+
 /* ---------- overlays ---------- */
 .overlay {
   position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 16px;
@@ -248,6 +312,7 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 .lead.small { font-size: 13px; }
 
 .moves { list-style: none; margin: 0 0 18px; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.moves li.wide { grid-column: 1 / -1; }
 .moves li { display: flex; align-items: center; gap: 9px; background: var(--paper); border-radius: 16px; padding: 9px 10px; }
 .moves svg { width: 42px; height: 42px; flex: none; }
 .moves b { display: block; font-size: 14px; font-weight: 900; }

@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
   <main id="stage" aria-label="キャンバス。なぞると連想が生まれます">
@@ -42,6 +42,8 @@
     </div>
   </header>
 
+  <button id="theme" class="theme-chip" type="button" hidden aria-label="テーマを外す"><span>テーマ</span><b id="theme-text"></b><i aria-hidden="true">×</i></button>
+  <div id="press" aria-hidden="true"></div>
   <div id="mood" aria-hidden="true"></div>
   <p id="hint" aria-live="polite"></p>
 
@@ -60,6 +62,23 @@
   </footer>
 
   <div id="toast" role="status" aria-live="polite"></div>
+
+  <!-- 長押しメニュー -->
+  <div id="menu" class="menu-layer" hidden>
+    <div class="menu" role="dialog" aria-labelledby="menu-title">
+      <p id="menu-title" class="menu-title"></p>
+      <p id="menu-near" class="menu-near"></p>
+      <button id="menu-around" class="menu-btn" type="button"><span aria-hidden="true">🧲</span><b>まわりと混ぜて深める</b></button>
+      <button id="menu-remake" class="menu-btn" type="button"><span aria-hidden="true">🔁</span><b>まわりに合わせて作り直す</b></button>
+      <button id="menu-here" class="menu-btn" type="button"><span aria-hidden="true">🧲</span><b>まわりの言葉からここに出す</b></button>
+      <form id="menu-form" class="menu-form">
+        <label id="menu-form-label" for="menu-text"></label>
+        <input id="menu-text" type="text" maxlength="40" autocomplete="off" enterkeyhint="send">
+        <button class="menu-send" type="submit">出す</button>
+      </form>
+      <p id="menu-note" class="menu-note"></p>
+    </div>
+  </div>
 
   <!-- はじめに / あそびかた -->
   <section id="intro" class="overlay" hidden>
@@ -84,6 +103,14 @@
         <li>
           <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M16 42 L48 22" class="mv-line"/><circle cx="16" cy="42" r="8" class="mv-fill"/><circle cx="48" cy="22" r="8" class="mv-fill"/></svg>
           <div><b>つなぐ</b><span>線で結んで、関係を見つける</span></div>
+        </li>
+        <li class="wide">
+          <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="24" cy="34" r="9" class="mv-fill"/><circle cx="24" cy="34" r="17" class="mv-ring"/><path d="M48 22h10M48 32h10M48 42h6" class="mv-line"/></svg>
+          <div><b>長押し</b><span>メニューが出る。まわりの言葉と混ぜる・作り直す・ひとこと指示する</span></div>
+        </li>
+        <li class="wide">
+          <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="24" cy="26" r="7" class="mv-fill"/><circle cx="40" cy="38" r="7" class="mv-fill"/><path d="M8 50h14M8 50l5-5M8 50l5 5M56 14H42M56 14l-5-5M56 14l-5 5" class="mv-line"/></svg>
+          <div><b>2本指</b><span>ドラッグで移動、つまんで拡大・縮小（パソコンはスクロールで移動）</span></div>
         </li>
       </ul>
       <div class="intro-actions">
@@ -127,6 +154,6 @@
     </div>
   </section>
 
-  <script type="module" src="js/main.js?v=4"></script>
+  <script type="module" src="js/main.js?v=5"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
-// キッカケ: なぞる・タップ・囲む・つなぐ で連想を育てるキャンバス
-import { Brain, MODELS, modelByKey } from './brain.js?v=4';
-import { moodFromStroke, pickDomain } from './seeds.js?v=4';
+// キッカケ: なぞる・タップ・囲む・つなぐ・長押し で連想を育てるキャンバス
+import { Brain, MODELS, modelByKey } from './brain.js?v=5';
+import { moodFromStroke, pickDomain } from './seeds.js?v=5';
 
 const $ = (s) => document.querySelector(s);
 const stage = $('#stage');
@@ -11,21 +11,21 @@ const labelsEl = $('#labels');
 const trail = $('#trail');
 
 const brain = new Brain();
-const state = { nodes: [], links: [], groups: [] };
+const state = { nodes: [], links: [], groups: [], theme: '' }; // theme: 長押しで書いたテーマ（なぞるときの話題）
 const view = { tx: 0, ty: 0, s: 1 };
 const history = [];
 const nodeEls = new Map();
 const labelEls = new Map();
 const busy = new Set();
-const flags = { deepened: false, related: false, crystallized: false, nudged: false };
+const flags = { deepened: false, related: false, crystallized: false, nudged: false, pressed: false };
 
-const SIZE = { seed: 84, child: 70, fusion: 100 };
+const SIZE = { seed: 84, child: 70, fusion: 100, note: 62 }; // note: 長押しで書いた指示
 const STORE = { scene: 'kikkake.scene.v1', model: 'kikkake.model.v2', seen: 'kikkake.seen' };
 
 let seq = 0;
 const newId = (p) => `${p}${Date.now().toString(36)}${(seq++).toString(36)}`;
 const byId = (id) => state.nodes.find((n) => n.id === id);
-const names = () => state.nodes.filter((n) => !n.pending).map((n) => n.name);
+const names = () => state.nodes.filter((n) => !n.pending && n.kind !== 'note').map((n) => n.name);
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -212,6 +212,7 @@ function render() {
     el.classList.toggle('kind-seed', n.kind === 'seed');
     el.classList.toggle('kind-child', n.kind === 'child');
     el.classList.toggle('kind-fusion', n.kind === 'fusion');
+    el.classList.toggle('kind-note', n.kind === 'note');
     el.classList.toggle('pending', !!n.pending);
     el.classList.toggle('busy', busy.has(n.id));
     el.style.setProperty('--x', `${n.x}px`);
@@ -324,8 +325,11 @@ function updateChrome() {
   if (!state.nodes.length) hint = '';
   else if (!flags.deepened) hint = '気になるものをタップすると、もっと具体的に';
   else if (!flags.related) hint = 'ぐるっと囲む・線でつなぐ で組み合わせてみよう';
+  else if (!flags.pressed) hint = '長押しで、まわりと混ぜる・ひとこと指示もできます';
   else if (!flags.crystallized) hint = '「キッカケにする」で、AIへの最初のひとことに';
   $('#hint').textContent = hint;
+  $('#theme').hidden = !state.theme;
+  $('#theme-text').textContent = state.theme;
 }
 
 // ---------- persistence / history ----------
@@ -339,6 +343,7 @@ function save() {
       nodes,
       links: state.links.filter((l) => !l.pending && ids.has(l.a) && ids.has(l.b)),
       groups: state.groups.filter((g) => ids.has(g.child)),
+      theme: state.theme,
       view, flags,
     }));
   } catch {}
@@ -350,6 +355,7 @@ function load() {
     state.nodes = s.nodes || [];
     state.links = s.links || [];
     state.groups = s.groups || [];
+    state.theme = s.theme || '';
     Object.assign(view, s.view || {});
     Object.assign(flags, s.flags || {});
   } catch {}
@@ -373,6 +379,7 @@ function undo() {
   const ids = new Set(s.nodes.map((n) => n.id));
   s.links = s.links.map((l) => (l.pending ? state.links.find((c) => c.id === l.id) : l)).filter((l) => l && ids.has(l.a) && ids.has(l.b));
   s.groups = s.groups.filter((g) => ids.has(g.child));
+  s.theme = s.theme || '';
   Object.assign(state, s);
   render();
   save();
@@ -423,33 +430,157 @@ function spawn(worldPts, mood, chipAt) {
   });
   render();
   showMood(mood, chipAt);
-  brain.spawn({ mood: mood.words, domain: pickDomain(mood), domains: mood.domains, avoid: names(), n: ids.length }, filler(ids))
+  brain.spawn({ mood: mood.words, domain: pickDomain(mood), domains: mood.domains, avoid: names(), n: ids.length, theme: state.theme }, filler(ids))
     .catch((e) => console.warn(e))
     .finally(() => settle(ids));
+}
+
+/** ノードのまわりの空いている側に、生成中の子を n 個置く */
+function sprout(node, n, kind = 'child') {
+  const par = node.parent && byId(node.parent);
+  const base = openAngle(node, par ? Math.atan2(node.y - par.y, node.x - par.x) : null);
+  const offs = n === 1 ? [0] : n === 2 ? [-0.5, 0.5] : n === 3 ? [-0.86, 0, 0.86] : [-1.2, -0.4, 0.4, 1.2];
+  return offs.map((off, i) => {
+    const a = base + off;
+    const r = n === 3 ? (i === 1 ? 154 : 140) : n === 4 ? 152 : 132;
+    const q = freeSpot({ x: node.x + Math.cos(a) * r, y: node.y + Math.sin(a) * r });
+    const c = { id: newId('n'), x: q.x, y: q.y, kind, parent: node.id, hue: (node.hue + Math.round((i - (n - 1) / 2) * 14) + 360) % 360, pending: true, emoji: '', name: '' };
+    state.nodes.push(c);
+    return c.id;
+  });
+}
+
+/** 子を n 個生やして、run が返す中身を届いた順に入れる */
+function grow(node, n, run) {
+  const ids = sprout(node, n);
+  busy.add(node.id);
+  render();
+  ensureVisible(ids);
+  run(filler(ids))
+    .catch((e) => console.warn(e))
+    .finally(() => { busy.delete(node.id); settle(ids); });
+}
+
+/** 親をさかのぼった言葉（指示のノードは飛ばす） */
+function lineageOf(node) {
+  const out = [];
+  for (let p = node.parent && byId(node.parent), k = 0; p && k < 4; p = p.parent && byId(p.parent), k++) if (p.kind !== 'note') out.unshift(p.name);
+  return out.slice(-3);
+}
+
+/** まわりの言葉: 線・囲みでつながるもの → 近くにあるもの → 親 → 子 の順に最大5つ */
+function around(target, selfId = null) {
+  const out = [];
+  const push = (n) => { if (n && !n.pending && n.id !== selfId && n.kind !== 'note' && !out.includes(n)) out.push(n); };
+  const self = selfId && byId(selfId);
+  const kids = self ? state.nodes.filter((n) => n.parent === selfId) : [];
+  if (self) {
+    for (const l of state.links) { if (l.a === selfId) push(byId(l.b)); if (l.b === selfId) push(byId(l.a)); }
+    for (const g of state.groups) {
+      if (g.child === selfId) g.members.map(byId).forEach(push);
+      else if (g.members.includes(selfId)) { push(byId(g.child)); g.members.map(byId).forEach(push); }
+    }
+  }
+  state.nodes.filter((n) => dist(n, target) < 330 && !kids.includes(n)).sort((a, b) => dist(a, target) - dist(b, target)).forEach(push);
+  if (self) { push(self.parent && byId(self.parent)); kids.forEach(push); }
+  return out.slice(0, 5);
+}
+
+/** 指示のノードから、生成に渡す内容をつくる（指示が重なっていればまとめる） */
+function noteContext(note) {
+  const texts = [note.name];
+  let owner = note.parent && byId(note.parent);
+  while (owner && owner.kind === 'note') { texts.unshift(owner.name); owner = owner.parent && byId(owner.parent); }
+  return {
+    text: texts.join('、'),
+    focus: owner ? owner.name : null,
+    lineage: owner ? lineageOf(owner) : [],
+    around: around(owner || note, owner?.id).map((n) => n.name),
+    avoid: names(),
+  };
 }
 
 function deepen(node) {
   if (busy.has(node.id)) return;
   pushHistory();
   flags.deepened = true;
-  const par = node.parent && byId(node.parent);
-  const base = openAngle(node, par ? Math.atan2(node.y - par.y, node.x - par.x) : null);
-  const lineage = [];
-  for (let p = par, k = 0; p && k < 3; p = p.parent && byId(p.parent), k++) lineage.unshift(p.name);
-  const ids = [-0.86, 0, 0.86].map((off, i) => {
-    const a = base + off;
-    const r = i === 1 ? 154 : 140;
-    const q = freeSpot({ x: node.x + Math.cos(a) * r, y: node.y + Math.sin(a) * r });
-    const n = { id: newId('n'), x: q.x, y: q.y, kind: 'child', parent: node.id, hue: (node.hue + [-14, 0, 14][i] + 360) % 360, pending: true, emoji: '', name: '' };
+  // 指示のノードをタップ → 同じ指示でもっと出す
+  if (node.kind === 'note') return grow(node, 3, (fill) => brain.guide({ ...noteContext(node), n: 3 }, fill));
+  grow(node, 3, (fill) => brain.deepen({ name: node.name, lineage: lineageOf(node), avoid: names(), n: 3 }, fill));
+}
+
+/** 長押し →「まわりと混ぜて深める」 */
+function deepenAround(node) {
+  if (busy.has(node.id)) return;
+  const near = around(node, node.id);
+  if (!near.length) return;
+  pushHistory();
+  flags.deepened = true;
+  grow(node, 3, (fill) => brain.around({ name: node.name, around: near.map((n) => n.name), lineage: lineageOf(node), avoid: names(), n: 3 }, fill));
+}
+
+/** 長押し →「作り直す」: 中身だけ入れかえる。囲んで生まれたアイデアは、同じ材料で別の案にする */
+function remake(node) {
+  if (busy.has(node.id)) return;
+  pushHistory();
+  const id = node.id;
+  const before = { emoji: node.emoji, name: node.name, desc: node.desc };
+  const group = state.groups.find((g) => g.child === id);
+  const members = group ? group.members.map(byId).filter(Boolean) : [];
+  const near = around(node, id).map((n) => n.name);
+  const avoid = names();
+  node.pending = true;
+  busy.add(id);
+  render();
+  const job = members.length >= 2
+    ? brain.fuse({ members: members.map((m) => ({ name: m.name, emoji: m.emoji })) })
+    : brain.remake({ name: before.name, around: near, avoid });
+  job.then((item) => item || before, (e) => { console.warn(e); return before; }).then((item) => {
+    busy.delete(id);
+    const cur = byId(id);
+    if (cur?.pending) Object.assign(cur, { emoji: item.emoji, name: item.name, desc: item.desc, pending: false });
+    render();
+    save();
+  });
+}
+
+/** 長押し → 何もない所にひとこと: 指示のノードを置き、そのまわりに出す。書いたことはテーマになる */
+function guideAt(wp, text) {
+  pushHistory();
+  const near = around(wp).map((n) => n.name);
+  const q = freeSpot(wp);
+  const note = { id: newId('n'), x: q.x, y: q.y, kind: 'note', hue: Math.floor(Math.random() * 360), emoji: '💬', name: text };
+  state.nodes.push(note);
+  state.theme = text;
+  grow(note, 4, (fill) => brain.guide({ text, around: near, avoid: names(), n: 4 }, fill));
+}
+
+/** 長押し → 言葉にひとこと: 指示のノードを子として置き、その先に出す */
+function guideNode(node, text) {
+  pushHistory();
+  flags.deepened = true;
+  const note = byId(sprout(node, 1, 'note')[0]);
+  Object.assign(note, { pending: false, emoji: '💬', name: text, hue: node.hue });
+  grow(note, 3, (fill) => brain.guide({ ...noteContext(note), n: 3 }, fill));
+}
+
+/** 長押し → 何もない所で「まわりの言葉からここに出す」 */
+function spawnFromAround(wp) {
+  const near = around(wp);
+  if (!near.length) return;
+  pushHistory();
+  const a0 = Math.random() * Math.PI * 2;
+  const ids = [0, 1, 2].map((i) => {
+    const q = freeSpot({ x: wp.x + Math.cos(a0 + i * 2.094) * 72, y: wp.y + Math.sin(a0 + i * 2.094) * 72 });
+    const n = { id: newId('n'), x: q.x, y: q.y, kind: 'seed', hue: (near[0].hue + i * 16) % 360, pending: true, emoji: '', name: '' };
     state.nodes.push(n);
     return n.id;
   });
-  busy.add(node.id);
   render();
   ensureVisible(ids);
-  brain.deepen({ name: node.name, lineage, avoid: names(), n: ids.length }, filler(ids))
+  brain.guide({ text: '', around: near.map((n) => n.name), avoid: names(), n: ids.length }, filler(ids))
     .catch((e) => console.warn(e))
-    .finally(() => { busy.delete(node.id); settle(ids); });
+    .finally(() => settle(ids));
 }
 
 function fuse(members) {
@@ -501,7 +632,7 @@ function moveNode(node, wp) {
 function reset() {
   if (!state.nodes.length) return;
   pushHistory();
-  state.nodes = []; state.links = []; state.groups = [];
+  state.nodes = []; state.links = []; state.groups = []; state.theme = '';
   view.tx = 0; view.ty = 0; view.s = 1;
   applyView(true);
   render();
@@ -537,9 +668,55 @@ function setTarget(node) {
   if (node) nodeEls.get(node.id)?.classList.add('target');
 }
 
+// 長押し: 動かさずに押し続けると、その場所のメニューを開く
+const HOLD_MS = 480;
+const pressEl = $('#press');
+function startHold(g) {
+  pressEl.style.left = `${g.pts[0].x}px`;
+  pressEl.style.top = `${g.pts[0].y}px`;
+  pressEl.classList.add('on');
+  g.hold = setTimeout(() => {
+    g.hold = 0;
+    pressEl.classList.remove('on');
+    if (gesture !== g || g.moved || pointers.size !== 1) return;
+    g.dead = true;
+    clearTrail();
+    if (g.node) nodeEls.get(g.node.id)?.classList.remove('lifted');
+    try { navigator.vibrate?.(12); } catch {}
+    openMenu(g.node, g.pts[0]);
+  }, HOLD_MS);
+}
+function cancelHold(g) {
+  pressEl.classList.remove('on');
+  if (g?.hold) { clearTimeout(g.hold); g.hold = 0; }
+}
+
 function isClosed(pts) {
   const len = pathLength(pts);
   return len > 140 && dist(pts[0], pts.at(-1)) < Math.max(48, len * 0.22);
+}
+
+// 2本指: そろえて動かすと移動、指の間隔を変えると拡大・縮小。
+// 指ごとのイベントは1つずつ届くので、両方の位置がそろう次の描画でまとめて反映する
+let pinchTick = 0, pinchTimer = 0;
+function schedulePinch() {
+  if (pinchTick) return;
+  pinchTick = requestAnimationFrame(applyPinch);
+  pinchTimer = setTimeout(applyPinch, 60); // 画面が隠れていて描画が止まっているとき用
+}
+function applyPinch() {
+  cancelAnimationFrame(pinchTick); clearTimeout(pinchTimer);
+  pinchTick = 0;
+  const [p1, p2] = [...pointers.values()];
+  if (!pinch || !p2) return;
+  const m = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+  // 移動だけのつもりで大きさがぶれないよう、間隔の少しの差は無視する
+  const ratio = dist(p1, p2) / pinch.d0;
+  if (!pinch.zoom && Math.abs(ratio - 1) > 0.12) { pinch.zoom = true; pinch.d0 *= ratio; }
+  if (pinch.zoom) view.s = clamp(pinch.s0 * (dist(p1, p2) / pinch.d0), 0.3, 2.5);
+  view.tx = m.x - pinch.w.x * view.s;
+  view.ty = m.y - pinch.w.y * view.s;
+  applyView();
 }
 
 stage.addEventListener('pointerdown', (e) => {
@@ -549,10 +726,11 @@ stage.addEventListener('pointerdown', (e) => {
   stage.classList.remove('glide');
   if (pointers.size === 2) {
     if (gesture?.node) nodeEls.get(gesture.node.id)?.classList.remove('lifted');
+    cancelHold(gesture);
     gesture = null; setTarget(null); clearTrail();
     const [p1, p2] = [...pointers.values()];
     const m = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
-    pinch = { d0: dist(p1, p2) || 1, s0: view.s, w: toWorld(m) };
+    pinch = { d0: dist(p1, p2) || 1, s0: view.s, w: toWorld(m), zoom: false };
     return;
   }
   if (pointers.size > 2 || blocked) return;
@@ -560,28 +738,20 @@ stage.addEventListener('pointerdown', (e) => {
   const node = nodeAt(toWorld(p));
   gesture = { id: e.pointerId, pts: [p], node: node && !node.pending ? node : null, dead: !!(node && node.pending), moved: false };
   if (gesture.node) nodeEls.get(node.id)?.classList.add('lifted');
+  if (!gesture.dead) startHold(gesture);
 });
 
 stage.addEventListener('pointermove', (e) => {
   const pt = pointers.get(e.pointerId);
   if (!pt) return;
   pt.x = e.clientX; pt.y = e.clientY;
-  if (pinch) {
-    const [p1, p2] = [...pointers.values()];
-    if (!p2) return;
-    const m = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
-    view.s = clamp(pinch.s0 * (dist(p1, p2) / pinch.d0), 0.3, 2.5);
-    view.tx = m.x - pinch.w.x * view.s;
-    view.ty = m.y - pinch.w.y * view.s;
-    applyView();
-    return;
-  }
+  if (pinch) { schedulePinch(); return; }
   const g = gesture;
   if (!g || g.id !== e.pointerId || g.dead) return;
   const p = { x: e.clientX, y: e.clientY, t: performance.now() };
   if (dist(p, g.pts.at(-1)) < 2) return;
   g.pts.push(p);
-  if (!g.moved && dist(p, g.pts[0]) > 9) g.moved = true;
+  if (!g.moved && dist(p, g.pts[0]) > 9) { g.moved = true; cancelHold(g); }
   if (!g.moved) return;
   if (g.node) {
     drawBand(toScreen(g.node), p);
@@ -598,13 +768,14 @@ function endPointer(e) {
   if (!pointers.has(e.pointerId)) return;
   pointers.delete(e.pointerId);
   if (pinch) {
-    if (pointers.size < 2) { pinch = null; blocked = pointers.size > 0; saveSoon(); }
+    if (pointers.size < 2) { cancelAnimationFrame(pinchTick); clearTimeout(pinchTimer); pinchTick = 0; pinch = null; blocked = pointers.size > 0; saveSoon(); }
     return;
   }
   if (blocked) { if (pointers.size === 0) blocked = false; return; }
   const g = gesture;
   if (!g || g.id !== e.pointerId) return;
   gesture = null;
+  cancelHold(g);
   if (g.node) nodeEls.get(g.node.id)?.classList.remove('lifted');
   setTarget(null);
   if (e.type === 'pointercancel' || g.dead) { clearTrail(); return; }
@@ -619,7 +790,7 @@ function finishGesture(g) {
 
   if (!g.moved) {
     clearTrail();
-    if (performance.now() - a.t > 700) return; // 長押しは何もしない
+    if (performance.now() - a.t > 700) return; // 長押しはメニューが受け持つ
     if (g.node) deepen(g.node);
     else spawn([toWorld(a)], moodFromStroke({ kind: 'tap' }), a);
     return;
@@ -666,7 +837,87 @@ stage.addEventListener('wheel', (e) => {
   else { view.tx -= e.deltaX; view.ty -= e.deltaY; applyView(); saveSoon(); }
 }, { passive: false });
 for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, (e) => e.preventDefault());
-stage.addEventListener('contextmenu', (e) => e.preventDefault());
+// 右クリック（マウス）でも同じメニューを開く
+stage.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  if (menu) return;
+  if (gesture) { cancelHold(gesture); gesture.dead = true; clearTrail(); if (gesture.node) nodeEls.get(gesture.node.id)?.classList.remove('lifted'); }
+  const sp = { x: e.clientX, y: e.clientY };
+  const node = nodeAt(toWorld(sp));
+  openMenu(node && !node.pending ? node : null, sp);
+});
+
+// ---------- 長押しメニュー ----------
+const menuEl = $('#menu');
+const menuBox = menuEl.querySelector('.menu');
+let menu = null; // { id: 対象ノード（何もない所なら null）, wp: 押した場所, openedAt }
+
+function openMenu(node, sp) {
+  if (menu || (node && busy.has(node.id))) return;
+  flags.pressed = true;
+  const near = node ? around(node, node.id) : around(toWorld(sp));
+  const isNote = node?.kind === 'note';
+  const fusion = !!node && state.groups.some((g) => g.child === node.id);
+  menu = { id: node?.id || null, wp: toWorld(sp), openedAt: performance.now() };
+  $('#menu-title').textContent = node ? `${node.emoji} ${node.name}` : 'ここに出す';
+  const nearEl = $('#menu-near');
+  nearEl.hidden = isNote || (!node && !near.length);
+  nearEl.textContent = near.length ? `まわり：${near.map((n) => `${n.emoji}${n.name}`).join('・')}` : 'まわりに言葉がありません';
+  $('#menu-around').hidden = !node || isNote;
+  $('#menu-around').disabled = !near.length;
+  $('#menu-remake').hidden = !node || isNote;
+  $('#menu-remake').querySelector('b').textContent = fusion ? '別のアイデアに作り直す' : near.length ? 'まわりに合わせて作り直す' : '別の言葉に作り直す';
+  $('#menu-here').hidden = !!node || !near.length;
+  $('#menu-form-label').textContent = node ? 'ひとこと指示して深める' : 'ひとこと書いて、ここに出す';
+  const input = $('#menu-text');
+  input.value = '';
+  input.placeholder = !node ? '例: 冬にひとりで楽しめること' : isNote ? '例: 室内でできるもの' : '例: もっと安く / 子どもと行くなら';
+  $('#menu-note').textContent = (node ? '' : '書いたことはテーマになり、なぞったときもその話題から出ます。')
+    + (brain.mode === 'llm' ? '' : 'たねモードでは、文の中の言葉やジャンルを手がかりにします。');
+  for (const n of near) nodeEls.get(n.id)?.classList.add('near');
+  if (node) nodeEls.get(node.id)?.classList.add('picked');
+  menuEl.hidden = false;
+  menuBox.classList.remove('typing');
+  // 押した場所の下（入らなければ上）に出す
+  const p = node ? toScreen(node) : sp;
+  const gap = node ? (SIZE[node.kind] / 2) * view.s + 36 : 22;
+  const w = menuBox.offsetWidth, h = menuBox.offsetHeight;
+  menuBox.style.left = `${clamp(p.x - w / 2, 8, innerWidth - w - 8)}px`;
+  menuBox.style.top = `${p.y + gap + h < innerHeight - 12 ? p.y + gap : Math.max(60, p.y - gap - h)}px`;
+  if (!coarse) input.focus({ preventScroll: true });
+  updateChrome();
+  saveSoon();
+}
+
+function closeMenu() {
+  if (!menu) return;
+  for (const el of nodesEl.querySelectorAll('.near, .picked')) el.classList.remove('near', 'picked');
+  menu = null;
+  $('#menu-text').blur();
+  menuEl.hidden = true;
+}
+
+menuEl.addEventListener('pointerdown', (e) => { if (e.target === menuEl && performance.now() - menu.openedAt > 300) closeMenu(); });
+// スマホではキーボードに隠れないよう、入力中は上に寄せる
+$('#menu-text').addEventListener('focus', () => { if (coarse) menuBox.classList.add('typing'); });
+$('#menu-around').addEventListener('click', () => { const n = menu?.id && byId(menu.id); closeMenu(); if (n) deepenAround(n); });
+$('#menu-remake').addEventListener('click', () => { const n = menu?.id && byId(menu.id); closeMenu(); if (n) remake(n); });
+$('#menu-here').addEventListener('click', () => { const m = menu; closeMenu(); if (m) spawnFromAround(m.wp); });
+$('#menu-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = [...$('#menu-text').value.replace(/\s+/g, ' ').trim()].slice(0, 40).join('');
+  if (!text || !menu) return;
+  const m = menu, n = m.id && byId(m.id);
+  closeMenu();
+  if (n) guideNode(n, text); else guideAt(m.wp, text);
+});
+$('#theme').addEventListener('click', () => {
+  pushHistory();
+  state.theme = '';
+  render();
+  save();
+  toast('テーマを外しました（「もどす」で元に戻せます）');
+});
 
 // ---------- キッカケにする ----------
 function summarize() {
@@ -675,7 +926,7 @@ function summarize() {
   const kids = (id) => ns.filter((n) => n.parent === id);
   const tree = (n, depth = 0) => {
     const ks = depth < 2 ? kids(n.id) : [];
-    return n.name + (ks.length ? `（→ ${ks.map((k) => tree(k, depth + 1)).join('、')}）` : '');
+    return (n.kind === 'note' ? `💬${n.name}` : n.name) + (ks.length ? `（→ ${ks.map((k) => tree(k, depth + 1)).join('、')}）` : '');
   };
   const seeds = ns.filter((n) => n.kind !== 'fusion' && !(n.parent && has.has(n.parent))).map((n) => `・${tree(n)}`);
   const fusions = state.groups.map((g) => {
@@ -688,23 +939,24 @@ function summarize() {
     const a = ns.find((n) => n.id === l.a), b = ns.find((n) => n.id === l.b);
     return a && b ? `・「${a.name}」と「${b.name}」：${l.label}` : null;
   }).filter(Boolean);
-  let text = '';
+  let text = state.theme ? `【テーマ】\n・${state.theme}\n\n` : '';
   if (seeds.length) text += `【いま頭に浮かんでいるイメージ】\n${seeds.join('\n')}\n`;
   if (fusions.length) text += `\n【組み合わせて生まれたアイデア】\n${fusions.join('\n')}\n`;
   if (links.length) text += `\n【つながり】\n${links.join('\n')}\n`;
   // 手をかけたもの（アイデア・つないだもの）を先頭に
   const linked = state.links.flatMap((l) => [l.a, l.b]);
   const rank = (n) => (n.kind === 'fusion' ? 0 : linked.includes(n.id) ? 1 : n.kind === 'child' ? 2 : 3);
-  const top = ns.slice().sort((x, y) => rank(x) - rank(y)).map((n) => n.name);
+  const top = ns.filter((n) => n.kind !== 'note').sort((x, y) => rank(x) - rank(y)).map((n) => n.name);
+  const asks = ns.filter((n) => n.kind === 'note').map((n) => n.name); // 長押しで書いた指示
   const made = ns.filter((n) => n.kind === 'fusion').map((n) => n.name);
   const parents = {};
   for (const n of ns) { const p = n.parent && ns.find((x) => x.id === n.parent); if (p) parents[n.name] = p.name; }
-  return { text: text.trim(), names: top, fusions: made, parents };
+  return { text: text.trim(), names: top, fusions: made, parents, asks };
 }
 
 let crystalRun = 0;
 async function crystallize() {
-  const { text, names: top, fusions: made, parents } = summarize();
+  const { text, names: top, fusions: made, parents, asks } = summarize();
   if (top.length < 2) return;
   const run = ++crystalRun;
   flags.crystallized = true;
@@ -718,7 +970,7 @@ async function crystallize() {
   syncLinks();
   openOverlay('#result');
   updateChrome();
-  const res = await brain.crystallize({ summary: text, names: top, fusions: made, parents });
+  const res = await brain.crystallize({ summary: text, names: top, fusions: made, parents, asks });
   if (run !== crystalRun) return;
   title.classList.remove('thinking');
   title.textContent = res.title;
@@ -753,8 +1005,8 @@ for (const ov of document.querySelectorAll('.overlay')) {
   });
 }
 addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') document.querySelectorAll('.overlay:not([hidden])').forEach(closeOverlay);
-  if ((e.metaKey || e.ctrlKey) && e.key === 'z' && !e.target.closest('textarea')) { e.preventDefault(); undo(); }
+  if (e.key === 'Escape') { closeMenu(); document.querySelectorAll('.overlay:not([hidden])').forEach(closeOverlay); }
+  if ((e.metaKey || e.ctrlKey) && e.key === 'z' && !e.target.closest('textarea, input')) { e.preventDefault(); undo(); }
 });
 
 let toastTimer = 0;
