@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
   <main id="stage" aria-label="キャンバス。なぞると連想が生まれます">
@@ -117,7 +117,7 @@
         <button id="intro-seed" class="primary" type="button">はじめる<small>待ち時間なし。AIを使わずに遊べます</small></button>
         <button id="intro-ai" class="ghost" type="button">ブラウザ内のAIも使う</button>
       </div>
-      <p class="fine">すべてあなたのブラウザの中だけで動きます。描いた内容はどこにも送信されません。</p>
+      <p id="privacy-note" class="fine">すべてあなたのブラウザの中だけで動きます。描いた内容はどこにも送信されません。</p>
     </div>
   </section>
 
@@ -129,6 +129,8 @@
       <p class="lead small">AIなしの「たねモード」でもそのまま遊べます。AIを使うと、辞書にない言葉も出てきます。AIは端末の中で動き、ブラウザ内蔵AIならダウンロード不要、それ以外は最初の一度だけモデルをダウンロードします。</p>
       <div id="ai-warning" class="warning" hidden></div>
       <div id="model-list" class="model-list" role="radiogroup" aria-label="モデル"></div>
+      <p id="ai-remote-note" class="lead small" hidden></p>
+      <p id="ai-own-link" class="fine">Claude Code などを使っている人は、<a href="https://github.com/tamoco-mocomoco/kikkake#%E8%87%AA%E5%88%86%E3%81%AEai%E3%82%92%E3%81%A4%E3%81%AA%E3%81%90mcp" target="_blank" rel="noopener">自分のAIを頭脳としてつなぐ</a>こともできます。</p>
       <div id="ai-progress" class="progress" hidden><div class="bar"><i></i></div><span></span></div>
       <div class="intro-actions">
         <button id="ai-load" class="primary" type="button">このAIを読み込む</button>
@@ -146,6 +148,7 @@
       <label class="field-label" for="result-prompt">AIへの最初のひとこと（自由に書きかえてOK）</label>
       <textarea id="result-prompt" rows="9" spellcheck="false"></textarea>
       <div class="result-actions">
+        <button id="handoff-btn" class="primary" type="button" hidden>つないだAIに渡す</button>
         <button id="copy-btn" class="primary" type="button">コピーする</button>
         <a id="open-claude" class="ghost" target="_blank" rel="noopener">Claudeで開く</a>
         <a id="open-chatgpt" class="ghost" target="_blank" rel="noopener">ChatGPTで開く</a>
@@ -154,6 +157,6 @@
     </div>
   </section>
 
-  <script type="module" src="js/main.js?v=5"></script>
+  <script type="module" src="js/main.js?v=6"></script>
 </body>
 </html>

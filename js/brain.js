@@ -1,8 +1,9 @@
-// Brain: 連想を生む窓口。3つの頭脳を同じインターフェースで扱う
+// Brain: 連想を生む窓口。4つの頭脳を同じインターフェースで扱う
+//   remote  : 自分のAI（Claude Code など）。MCPサーバー (mcp/server.mjs) 経由で、つないだAIが考える
 //   builtin : ブラウザ内蔵AI (Chrome などの Prompt API)。ダウンロード不要でいちばん早い
 //   webllm  : WebLLM (WebGPU) でモデルをダウンロードして端末上で実行
 //   seed    : AIなしの「たねモード」（言葉のネットワークをたどる。seeds.js / lexicon.js）
-import { seedSpawn, seedDeepen, seedFuse, seedRelate, seedCrystal, seedGuide, seedAround, seedRemake, emojiFor } from './seeds.js?v=5';
+import { seedSpawn, seedDeepen, seedFuse, seedRelate, seedCrystal, seedGuide, seedAround, seedRemake, emojiFor } from './seeds.js?v=6';
 
 const WEBLLM_URL = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm';
 const PARALLEL = 10; // モデルのダウンロード並列数（WebLLM標準の4より回線を使い切れる）
@@ -21,6 +22,9 @@ export const MODELS = [
   { key: 'standard', kind: 'webllm', label: 'ふつう', size: '約870MB', note: '日本語が自然', f16: TINY_SWALLOW, f32: TINY_SWALLOW },
   { key: 'rich', kind: 'webllm', label: 'しっかり', size: '約1.5GB', note: '形式がいちばん安定。そのぶん時間がかかります', f16: 'gemma-2-2b-jpn-it-q4f16_1-MLC', f32: 'gemma-2-2b-jpn-it-q4f32_1-MLC' },
 ];
+// MCPサーバーからこのページを開いたときだけ選べる
+export const REMOTE = { key: 'remote', kind: 'remote', label: '自分のAI', size: 'MCPで接続', note: 'つないだAI（Claude Code など）が考えます。ダウンロード不要' };
+MODELS.unshift(REMOTE);
 export const modelByKey = (key) => MODELS.find((m) => m.key === key);
 
 const EMOJI_RE = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|\p{Emoji_Modifier})*/u;
@@ -167,8 +171,12 @@ ${RULES}
 
 export class Brain {
   constructor() {
-    this.mode = 'seed'; // 'seed' | 'llm'
-    this.kind = null; // 'builtin' | 'webllm'
+    this.mode = 'seed'; // 'seed' | 'llm' | 'remote'
+    this.kind = null; // 'builtin' | 'webllm' | 'remote'
+    this.events = null; // 自分のAI: MCPサーバーからの通知
+    this.ai = null; // 自分のAI: { present, listening, client }
+    this.onRemoteAdd = () => {}; // AIが自分から言葉を足したとき
+    this.onFallback = () => {}; // AIが答えられず、たねで埋めたとき
     this.engine = null; // WebLLM
     this.root = null; // 内蔵AIを起こしたままにしておくセッション
     this.sessions = new Map(); // 内蔵AI: お手本つきセッション（タスクごと）
@@ -201,6 +209,18 @@ export class Brain {
     }
   }
 
+  /** MCPサーバー (mcp/server.mjs) がこのページを配信しているか。していれば、つないだAIの様子を返す */
+  static async bridge() {
+    if (!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return null;
+    try {
+      const r = await fetch('/api/hello', { cache: 'no-store' });
+      const j = r.ok ? await r.json() : null;
+      return j?.app === 'kikkake' ? j : null;
+    } catch {
+      return null;
+    }
+  }
+
   _set(status) { this.status = status; this.onStatus(status); }
 
   async load(modelKey) {
@@ -210,13 +230,14 @@ export class Brain {
     set({ phase: 'start', progress: 0 });
     try {
       await this._release();
-      if (model.kind === 'builtin') await this._loadBuiltin(set);
+      if (model.kind === 'remote') await this._loadRemote();
+      else if (model.kind === 'builtin') await this._loadBuiltin(set);
       else await this._loadWebLLM(model, set);
       if (seq !== this.loadSeq) return false;
       this.modelKey = model.key;
       this.kind = model.kind;
-      this.mode = 'llm';
-      this._set({ state: 'ready', label: model.label, kind: model.kind, modelId: this.modelId });
+      this.mode = model.kind === 'remote' ? 'remote' : 'llm';
+      this._set({ state: 'ready', label: model.label, kind: model.kind, modelId: this.modelId, ai: this.ai });
       return true;
     } catch (e) {
       if (seq !== this.loadSeq) return false;
@@ -238,12 +259,82 @@ export class Brain {
     this.kind = null;
     this.modelKey = null;
     this.modelId = null;
+    this.events?.close();
+    this.events = null;
+    this.ai = null;
     const e = this.engine;
     this.engine = null;
     if (e) { try { await e.unload(); } catch {} }
     for (const s of [this.root, ...this.sessions.values()]) { try { s?.destroy(); } catch {} }
     this.root = null;
     this.sessions.clear();
+  }
+
+  // ---------- 自分のAI（MCP） ----------
+  async _loadRemote() {
+    const hello = await Brain.bridge();
+    if (!hello) throw new Error('MCPサーバーにつながりません');
+    this.ai = hello.ai;
+    this.modelId = 'remote';
+    const es = new EventSource('/api/events');
+    this.events = es;
+    es.addEventListener('ai', (e) => { // AIが待ち受けているかどうか
+      if (this.events !== es) return;
+      this.ai = JSON.parse(e.data);
+      if (this.mode === 'remote') this._set({ ...this.status, ai: this.ai });
+    });
+    es.addEventListener('add', (e) => { if (this.events === es) this.onRemoteAdd(JSON.parse(e.data)); });
+    es.onerror = () => { // サーバーが止まった（AIとの会話を閉じた）
+      if (this.events !== es || !this.ai?.present) return;
+      this.ai = { present: false, listening: false };
+      if (this.mode === 'remote') this._set({ ...this.status, ai: this.ai });
+    };
+  }
+
+  /** つないだAIに1件たのむ。答えられないとき（席を外している・時間切れ）は null */
+  async _ask(kind, payload) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 60000); // ふつうはサーバーが先に時間切れを返す
+    try {
+      const r = await fetch('/api/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, ...payload }), signal: ctrl.signal });
+      const j = await r.json();
+      if (!r.ok || j.fallback) { this.onFallback(j.fallback || 'error'); return null; }
+      return j;
+    } catch (e) {
+      this.onFallback('error');
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** つないだAIに言葉を n 個たのむ。届いたぶんだけ onItem に渡して返す */
+  async _askItems(kind, payload, n, avoid, onItem) {
+    const res = await this._ask(kind, { ...payload, n });
+    const taken = new Set(avoid.filter(Boolean).map(norm));
+    const got = [];
+    for (const it of res?.items || []) {
+      const name = cleanName(String(it.name || ''), 16);
+      if (!name || taken.has(norm(name)) || got.length >= n) continue;
+      taken.add(norm(name));
+      const item = { emoji: String(it.emoji || '').match(EMOJI_RE)?.[0] || emojiFor(name), name, desc: it.desc ? cleanName(String(it.desc), 40) : undefined };
+      got.push(item);
+      onItem(item);
+    }
+    return got;
+  }
+
+  /** いまのキャンバスの中身を、つないだAIが読めるように預ける */
+  syncCanvas(snapshot) {
+    if (this.mode !== 'remote') return;
+    fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot) }).catch(() => {});
+  }
+
+  /** 「キッカケにする」でできた依頼文を、つないだAIにそのまま渡す。AIが待ち受け中なら true */
+  async handoff(title, prompt) {
+    const r = await fetch('/api/handoff', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, prompt }) });
+    if (!r.ok) throw new Error('handoff failed');
+    return (await r.json()).listening;
   }
 
   // ---------- ブラウザ内蔵AI ----------
@@ -461,6 +552,7 @@ export class Brain {
       const rest = seedSpawn(domains, n - got.length, [...avoid, ...got.map((g) => g.name)], theme);
       rest.forEach(onItem);
     };
+    if (this.mode === 'remote') return this._askItems('spawn', { mood, domain, theme, avoid: avoid.slice(-40) }, n, avoid, onItem).then(fill);
     if (this.mode !== 'llm') return delay(350).then(() => fill([]));
     return this._enqueue(async () => {
       let got = [];
@@ -477,6 +569,7 @@ export class Brain {
       const rest = seedDeepen(name, n - got.length, [...avoid, ...got.map((g) => g.name)], lineage);
       rest.forEach(onItem);
     };
+    if (this.mode === 'remote') return this._askItems('deepen', { name, lineage, avoid: avoid.slice(-40) }, n, [...avoid, name], onItem).then(fill);
     if (this.mode !== 'llm') return delay(350).then(() => fill([]));
     return this._enqueue(async () => {
       let got = [];
@@ -493,6 +586,7 @@ export class Brain {
       const rest = seedGuide({ text, focus, around, lineage, n: n - got.length, avoid: [...avoid, ...got.map((g) => g.name)] });
       rest.forEach(onItem);
     };
+    if (this.mode === 'remote') return this._askItems('guide', { text, focus, around, lineage, avoid: avoid.slice(-40) }, n, [...avoid, text, focus], onItem).then(fill);
     if (this.mode !== 'llm') return delay(350).then(() => fill([]));
     return this._enqueue(async () => {
       let got = [];
@@ -510,6 +604,7 @@ export class Brain {
       const rest = seedAround({ name, around, lineage, n: n - got.length, avoid: [...avoid, ...got.map((g) => g.name)] });
       rest.forEach(onItem);
     };
+    if (this.mode === 'remote') return this._askItems('around', { name, around, lineage, avoid: avoid.slice(-40) }, n, [...avoid, name], onItem).then(fill);
     if (this.mode !== 'llm') return delay(350).then(() => fill([]));
     return this._enqueue(async () => {
       let got = [];
@@ -524,6 +619,7 @@ export class Brain {
   /** まわりに合わせて作り直す → 置きかえる1個 */
   remake({ name, around = [], avoid }) {
     const fallback = () => seedRemake({ name, around, avoid });
+    if (this.mode === 'remote') return this._askItems('remake', { name, around, avoid: avoid.slice(-40) }, 1, [...avoid, name], () => {}).then((got) => got[0] || fallback());
     if (this.mode !== 'llm') return delay(350).then(fallback);
     return this._enqueue(async () => {
       try {
@@ -537,6 +633,7 @@ export class Brain {
 
   /** 囲む → 1つの新しいアイデア */
   fuse({ members }) {
+    if (this.mode === 'remote') return this._askItems('fuse', { names: members.map((m) => m.name) }, 1, [], () => {}).then((got) => got[0] || seedFuse(members));
     if (this.mode !== 'llm') return delay(450).then(() => seedFuse(members));
     return this._enqueue(async () => {
       try {
@@ -551,6 +648,7 @@ export class Brain {
 
   /** つなぐ → 関係のひとこと */
   relate({ a, b }) {
+    if (this.mode === 'remote') return this._ask('relate', { a, b }).then((res) => cleanName(String(res?.label || ''), 18) || seedRelate(a, b));
     if (this.mode !== 'llm') return delay(300).then(() => seedRelate(a, b));
     return this._enqueue(async () => {
       try {
@@ -566,6 +664,13 @@ export class Brain {
   /** キッカケにする → タイトルと「やりたいこと」 */
   crystallize({ summary, names, fusions = [], parents = {}, asks = [] }) {
     const fallback = () => seedCrystal({ names, fusions, parents, asks });
+    if (this.mode === 'remote' && names.length) {
+      return this._ask('crystallize', { summary }).then((res) => {
+        const title = cleanName(String(res?.title || ''), 26);
+        const wish = String(res?.wish || '').trim().slice(0, 160);
+        return title && wish.length >= 8 ? { title, wish } : fallback();
+      });
+    }
     if (this.mode !== 'llm' || !names.length) return delay(400).then(fallback);
     return this._enqueue(async () => {
       try {

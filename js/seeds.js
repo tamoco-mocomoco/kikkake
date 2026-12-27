@@ -7,7 +7,7 @@
 //   具体化   … だれと・いつ・どこで・何にする、を足していく（家族と / 物語にする）
 // 長押しのメニュー（ひとこと指示・まわりと混ぜる・作り直す）は、文章や近くの言葉を手がかりに選ぶ。
 // 最近出した言葉と切り口は覚えておき、まだ出していないものを優先する。
-import { CONCEPTS, DOMAINS, WORDS } from './lexicon.js?v=5';
+import { CONCEPTS, DOMAINS, WORDS } from './lexicon.js?v=6';
 
 export { DOMAINS };
 

@@ -1,0 +1,16 @@
+{
+  "name": "kikkake",
+  "owner": {
+    "name": "tamoco-mocomoco"
+  },
+  "metadata": {
+    "description": "キッカケ: なぞって連想を広げるキャンバスと、それにAIをつなぐプラグイン"
+  },
+  "plugins": [
+    {
+      "name": "kikkake",
+      "source": "./",
+      "description": "なぞって連想を広げるキャンバス「キッカケ」に、あなたのAIを頭脳としてつなぐ。画面の操作にAIが答え、できたキッカケをそのまま会話にできる。"
+    }
+  ]
+}

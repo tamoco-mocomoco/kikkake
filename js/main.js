@@ -1,6 +1,6 @@
 // キッカケ: なぞる・タップ・囲む・つなぐ・長押し で連想を育てるキャンバス
-import { Brain, MODELS, modelByKey } from './brain.js?v=5';
-import { moodFromStroke, pickDomain } from './seeds.js?v=5';
+import { Brain, MODELS, modelByKey } from './brain.js?v=6';
+import { moodFromStroke, pickDomain } from './seeds.js?v=6';
 
 const $ = (s) => document.querySelector(s);
 const stage = $('#stage');
@@ -347,6 +347,14 @@ function save() {
       view, flags,
     }));
   } catch {}
+  syncCanvasSoon();
+}
+// 自分のAIをつないでいるとき: いまのキャンバスをAIが読めるように預ける
+let syncTimer = 0;
+function syncCanvasSoon() {
+  if (brain.mode !== 'remote') return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => brain.syncCanvas({ text: summarize().text, theme: state.theme, count: names().length }), 400);
 }
 function load() {
   try {
@@ -873,7 +881,7 @@ function openMenu(node, sp) {
   input.value = '';
   input.placeholder = !node ? '例: 冬にひとりで楽しめること' : isNote ? '例: 室内でできるもの' : '例: もっと安く / 子どもと行くなら';
   $('#menu-note').textContent = (node ? '' : '書いたことはテーマになり、なぞったときもその話題から出ます。')
-    + (brain.mode === 'llm' ? '' : 'たねモードでは、文の中の言葉やジャンルを手がかりにします。');
+    + (brain.mode !== 'seed' ? '' : 'たねモードでは、文の中の言葉やジャンルを手がかりにします。');
   for (const n of near) nodeEls.get(n.id)?.classList.add('near');
   if (node) nodeEls.get(node.id)?.classList.add('picked');
   menuEl.hidden = false;
@@ -1023,9 +1031,11 @@ let gpu = { ok: false };
 let builtin = 'unavailable'; // ブラウザ内蔵AIの状態
 let selectedModel = null;
 
-const usable = (m) => !!m && (m.kind === 'builtin' ? builtin !== 'unavailable' : gpu.ok);
+let bridge = null; // MCPサーバーから開いたとき: つないだAIの様子
+const usable = (m) => !!m && (m.kind === 'remote' ? !!bridge : m.kind === 'builtin' ? builtin !== 'unavailable' : gpu.ok);
 /** いちばん早く使える頭脳を選ぶ: 内蔵AI（ダウンロード不要）→ ダウンロード型 */
 function defaultModel() {
+  if (bridge) return 'remote';
   if (builtin === 'available') return 'builtin';
   if (gpu.ok) return coarse ? 'light' : 'standard';
   return builtin !== 'unavailable' ? 'builtin' : null;
@@ -1066,7 +1076,13 @@ function renderModels() {
   const inUse = st.state === 'ready' && brain.modelKey === selectedModel;
   const loadBtn = $('#ai-load');
   loadBtn.disabled = !usable(sel) || st.state === 'loading' || inUse;
-  loadBtn.textContent = st.state === 'loading' ? '準備中…' : inUse ? '使用中です' : sel?.kind === 'builtin' && builtin === 'available' ? 'このAIを使う' : 'このAIを読み込む';
+  loadBtn.textContent = st.state === 'loading' ? '準備中…' : inUse ? '使用中です' : sel?.kind === 'remote' || (sel?.kind === 'builtin' && builtin === 'available') ? 'このAIを使う' : 'このAIを読み込む';
+  $('#ai-remote-note').hidden = !bridge;
+  $('#ai-own-link').hidden = !!bridge;
+  $('#ai-remote-note').textContent = !bridge ? '' : brain.ai?.listening ? 'つないだAIが待ち受けています。なぞると、AIが考えた言葉が出ます。'
+    : brain.ai?.present ? 'つないだAIは、いま考え中です。'
+    : 'つないだAIがお休み中です（そのあいだは、たねモードの言葉が出ます）。AIの画面で「キッカケの続き」と声をかけると、また待ち受けます。';
+  if (bridge) $('#ai-remote-note').textContent += ' 「自分のAI」を使っているあいだは、画面の言葉とひとこと指示がそのAI（とその提供元）に送られます。';
   $('#ai-off').hidden = st.state !== 'ready' && st.state !== 'loading';
   const prog = $('#ai-progress');
   prog.hidden = st.state !== 'loading';
@@ -1097,10 +1113,16 @@ brain.onStatus = (st) => {
   chip.dataset.state = st.state;
   $('#ai-chip-text').textContent =
     st.state === 'loading' ? (st.phase === 'download' ? `AI準備中 ${Math.round((st.progress || 0) * 100)}%${st.eta != null ? `・${fmtEta(st.eta)}` : ''}` : 'AI起動中…')
+    : st.state === 'ready' && st.kind === 'remote' ? (st.ai?.listening ? '自分のAI：待ち受け中' : st.ai?.present ? '自分のAI：考え中' : '自分のAI：お休み中')
     : st.state === 'ready' ? `AI：${st.label}`
     : st.state === 'error' ? 'AI読み込み失敗'
     : 'たねモード';
-  if (st.state === 'ready' && was !== 'ready') toast(st.kind === 'builtin' ? 'ブラウザ内蔵AIの準備ができました' : 'ブラウザ内AIの準備ができました');
+  if (st.state === 'ready' && was !== 'ready') toast(st.kind === 'remote' ? '自分のAIにつながりました' : st.kind === 'builtin' ? 'ブラウザ内蔵AIの準備ができました' : 'ブラウザ内AIの準備ができました');
+  if (st.state === 'ready' && was !== 'ready') syncCanvasSoon();
+  $('#handoff-btn').hidden = !(st.state === 'ready' && st.kind === 'remote');
+  $('#privacy-note').textContent = st.state === 'ready' && st.kind === 'remote'
+    ? '「自分のAI」を使っているあいだは、画面の言葉とひとこと指示が、つないだAI（とその提供元）に送られます。'
+    : 'すべてあなたのブラウザの中だけで動きます。描いた内容はどこにも送信されません。';
   if (st.state === 'error') toast('AIを読み込めませんでした。たねモードで続けられます');
   if (!$('#ai-sheet').hidden) renderModels();
 };
@@ -1115,6 +1137,50 @@ $('#reset-btn').addEventListener('click', reset);
 $('#go-btn').addEventListener('click', crystallize);
 $('#again-btn').addEventListener('click', crystallize);
 $('#copy-btn').addEventListener('click', copyPrompt);
+$('#handoff-btn').addEventListener('click', async () => {
+  try {
+    const heard = await brain.handoff($('#result-title').textContent, $('#result-prompt').value);
+    closeOverlay($('#result'));
+    toast(heard ? 'つないだAIに渡しました。AIの画面で続きをどうぞ' : 'AIに預けました。AIの画面で「キッカケの続き」と声をかけてください');
+  } catch {
+    toast('AIに渡せませんでした。コピーして貼りつけてください');
+  }
+});
+
+// ---------- 自分のAI（MCP）からの知らせ ----------
+/** AIが自分から言葉を足した: near の言葉があればその子として、なければ画面のまんなか近くに出す */
+brain.onRemoteAdd = ({ items = [], near = '' }) => {
+  const list = items.filter((it) => it?.name).slice(0, 4);
+  if (!list.length) return;
+  pushHistory();
+  const parent = near && state.nodes.find((n) => !n.pending && n.name === near);
+  let ids;
+  if (parent) ids = sprout(parent, list.length);
+  else {
+    const c = toWorld({ x: innerWidth / 2, y: innerHeight / 2 });
+    const hue = Math.floor(Math.random() * 360);
+    ids = list.map((_, i) => {
+      const q = freeSpot({ x: c.x + (i - (list.length - 1) / 2) * 120, y: c.y + (i % 2 ? 46 : -46) });
+      const n = { id: newId('n'), x: q.x, y: q.y, kind: 'seed', hue: (hue + i * 16) % 360, pending: true, emoji: '', name: '' };
+      state.nodes.push(n);
+      return n.id;
+    });
+  }
+  render();
+  ensureVisible(ids);
+  const fill = filler(ids);
+  list.forEach((it) => fill({ emoji: String(it.emoji || '') || '✨', name: String(it.name).slice(0, 16), desc: it.desc || undefined }));
+  settle(ids);
+  toast('つないだAIが言葉を足しました');
+};
+let fallbackAt = 0;
+brain.onFallback = (why) => {
+  if (performance.now() - fallbackAt < 20000) return; // 何度も出さない
+  fallbackAt = performance.now();
+  toast(why === 'away' ? 'つないだAIがお休み中なので、たねモードの言葉を出しました'
+    : why === 'timeout' ? 'AIの返事が間に合わなかったので、たねモードの言葉を出しました'
+    : 'AIにつながらなかったので、たねモードの言葉を出しました');
+};
 $('#result-prompt').addEventListener('input', syncLinks);
 $('#intro-seed').addEventListener('click', () => closeOverlay($('#intro')));
 $('#intro-ai').addEventListener('click', () => { closeOverlay($('#intro')); renderModels(); openOverlay('#ai-sheet'); });
@@ -1127,12 +1193,14 @@ async function boot() {
   // 前回と画面サイズが違って見切れているときは、全体が入るように合わせる
   const seenNodes = state.nodes.filter((n) => { const p = toScreen(n); return p.x > 30 && p.x < innerWidth - 30 && p.y > 60 && p.y < innerHeight - 110; });
   if (state.nodes.length && seenNodes.length < state.nodes.length * 0.6) fitView();
-  [gpu, builtin] = await Promise.all([Brain.gpu(), Brain.builtin()]);
+  [gpu, builtin, bridge] = await Promise.all([Brain.gpu(), Brain.builtin(), Brain.bridge()]);
   const saved = localStorage.getItem(STORE.model); // 'off' = たねモードを選んだ
   selectedModel = usable(modelByKey(saved)) ? saved : defaultModel();
   $('#intro-ai').hidden = !MODELS.some(usable);
   // 既定はAIなしの「たねモード」。AIは、前に自分で選んだときだけ自動で起動する
-  if (usable(modelByKey(saved))) brain.load(saved);
+  // MCPサーバーから開いたときは、つないだAIを使う（自分で別のものを選んだときを除く）
+  if (bridge && (!saved || saved === 'remote')) brain.load('remote');
+  else if (usable(modelByKey(saved))) brain.load(saved);
   if (!localStorage.getItem(STORE.seen)) { localStorage.setItem(STORE.seen, '1'); openOverlay('#intro'); }
 }
 boot();
