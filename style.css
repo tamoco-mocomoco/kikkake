@@ -269,6 +269,9 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 /* ---------- スマホをつなぐ ---------- */
 .icon-btn { position: relative; }
 .icon-btn.on { background: var(--teal); color: #fff; }
+/* 前からある言葉が画面の外へ出たとき、「全体を表示」で戻れることを知らせる */
+.icon-btn.peek { background: var(--accent); color: #fff; animation: nudge 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .icon-btn.peek { animation: none; } }
 .icon-btn .count {
   position: absolute; top: -6px; right: -6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px;
   background: var(--accent); color: #fff; font-size: 12px; font-weight: 900; line-height: 20px; text-align: center; border: 2px solid var(--paper);

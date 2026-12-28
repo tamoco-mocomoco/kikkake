@@ -1,7 +1,7 @@
 // キッカケ: なぞる・タップ・囲む・つなぐ・長押し で連想を育てるキャンバス
-import { Brain, MODELS, modelByKey } from './brain.js?v=12';
-import { qrSvg } from './qr.js?v=12';
-import { moodFromStroke, pickDomain, relationText, themeReadable } from './seeds.js?v=12';
+import { Brain, MODELS, modelByKey } from './brain.js?v=13';
+import { qrSvg } from './qr.js?v=13';
+import { moodFromStroke, pickDomain, relationText, themeReadable } from './seeds.js?v=13';
 
 const $ = (s) => document.querySelector(s);
 const stage = $('#stage');
@@ -22,7 +22,7 @@ const busy = new Set();
 const HID = Math.random().toString(36).slice(2, 10); // この画面（タブ）の名前
 let padHost = null; // 親のとき: { open, info, es }
 let padClient = null; // 子のとき: { key, id, hue, mode, es, synced }
-const flags = { deepened: false, related: false, crystallized: false, nudged: false, pressed: false };
+const flags = { deepened: false, related: false, crystallized: false, nudged: false, pressed: false, peeked: false };
 
 const SIZE = { seed: 84, child: 70, fusion: 100, note: 62 }; // note: 長押しで書いた指示
 const STORE = { scene: 'kikkake.scene.v1', model: 'kikkake.model.v2', seen: 'kikkake.seen' };
@@ -40,6 +40,7 @@ const toWorld = (p) => ({ x: (p.x - view.tx) / view.s, y: (p.y - view.ty) / view
 const toScreen = (p) => ({ x: p.x * view.s + view.tx, y: p.y * view.s + view.ty });
 
 function applyView(glide = false) {
+  if (!glide) $('#fit-btn').classList.remove('peek'); // 自分で画面を動かしたら、「全体を表示」の知らせは消す
   stage.classList.toggle('glide', glide);
   world.style.transform = `translate(${view.tx}px, ${view.ty}px) scale(${view.s})`;
   stage.style.backgroundPosition = `${view.tx}px ${view.ty}px`;
@@ -57,6 +58,7 @@ function zoomAt(p, factor) {
 }
 
 function fitView() {
+  $('#fit-btn').classList.remove('peek');
   const ns = state.nodes;
   if (!ns.length) { view.tx = 0; view.ty = 0; view.s = 1; applyView(true); return; }
   const xs = ns.map((n) => n.x), ys = ns.map((n) => n.y);
@@ -71,33 +73,77 @@ function fitView() {
   saveSoon();
 }
 
+/** 上下の帯やボタンをよけた、言葉が読める範囲（画面の座標） */
+function safeArea() {
+  // 上はロゴとテーマの帯、下はボタンと手引きの文をよける
+  const top = Math.max($('#top').getBoundingClientRect().bottom, state.theme ? $('#theme').getBoundingClientRect().bottom : 0) + 6;
+  return { x0: 0, x1: innerWidth, y0: top, y1: $('#dock').getBoundingClientRect().top - 44 };
+}
+
+/** 丸と、その下に出る名前（と説明）が占める範囲（画面の座標） */
+function screenBox(n) {
+  const p = toScreen(n), r = (SIZE[n.kind] || 76) / 2;
+  const half = Math.max(r + 14, n.pending ? 70 : Math.min([...n.name].length * 13 + 24, 200) / 2) * view.s; // 名前は1文字13pxほど
+  return { x0: p.x - half, x1: p.x + half, y0: p.y - (r + 12) * view.s, y1: p.y + (r + (n.desc ? 80 : 34)) * view.s };
+}
+
+const unionBox = (bs) => ({
+  x0: Math.min(...bs.map((b) => b.x0)), x1: Math.max(...bs.map((b) => b.x1)),
+  y0: Math.min(...bs.map((b) => b.y0)), y1: Math.max(...bs.map((b) => b.y1)),
+});
+
+const AUTO_MIN = 0.7; // 自動で引くのはここまで（これより小さいと、名前が読みにくい）
+
 /**
  * 新しく生まれたノードが、画面の外や上下のボタンの下に隠れるなら、そっと視界に入れる。
- * 丸だけでなく、その下に出る名前の幅も入れて考える。動かした量を返す。
+ * 丸だけでなく、その下に出る名前の幅も入れて考える。
+ * 動かすと、いま見えている言葉が帯の下や画面の外へ出てしまうときは、動かすかわりに少し引いて両方を入れる。
+ * 引いても入りきらないときは動かして、「全体を表示」のボタンで知らせる。動かしたら true を返す。
  */
 function ensureVisible(ids) {
-  const ns = ids.map(byId).filter(Boolean);
-  if (!ns.length) return { dx: 0, dy: 0 };
-  const boxes = ns.map((n) => {
-    const p = toScreen(n), r = (SIZE[n.kind] || 76) / 2;
-    const half = Math.max(r + 14, n.pending ? 70 : Math.min([...n.name].length * 13 + 24, 200) / 2) * view.s; // 名前は1文字13pxほど
-    return { x0: p.x - half, x1: p.x + half, y0: p.y - (r + 12) * view.s, y1: p.y + (r + (n.desc ? 80 : 34)) * view.s }; // 下には名前（と説明）が出る
-  });
-  const x0 = Math.min(...boxes.map((b) => b.x0)), x1 = Math.max(...boxes.map((b) => b.x1));
-  const y0 = Math.min(...boxes.map((b) => b.y0)), y1 = Math.max(...boxes.map((b) => b.y1));
-  // 上はロゴとテーマの帯、下はボタンと手引きの文をよける
-  const W = innerWidth;
-  const top = Math.max($('#top').getBoundingClientRect().bottom, state.theme ? $('#theme').getBoundingClientRect().bottom : 0) + 6;
-  const bottom = $('#dock').getBoundingClientRect().top - 44;
+  const fresh = ids.map(byId).filter(Boolean);
+  if (!fresh.length) return false;
+  const safe = safeArea();
+  const W = safe.x1 - safe.x0, H = safe.y1 - safe.y0;
+  const f = unionBox(fresh.map(screenBox));
   let dx = 0, dy = 0;
   // 画面より広いときは、片側に寄せずにまんなかへ
-  if (x1 - x0 > W) dx = (W - x0 - x1) / 2; else if (x0 < 0) dx = -x0; else if (x1 > W) dx = W - x1;
-  if (y1 - y0 > bottom - top) dy = (top + bottom - y0 - y1) / 2; else if (y0 < top) dy = top - y0; else if (y1 > bottom) dy = bottom - y1;
-  if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return { dx: 0, dy: 0 };
+  if (f.x1 - f.x0 > W) dx = (safe.x0 + safe.x1 - f.x0 - f.x1) / 2; else if (f.x0 < safe.x0) dx = safe.x0 - f.x0; else if (f.x1 > safe.x1) dx = safe.x1 - f.x1;
+  if (f.y1 - f.y0 > H) dy = (safe.y0 + safe.y1 - f.y0 - f.y1) / 2; else if (f.y0 < safe.y0) dy = safe.y0 - f.y0; else if (f.y1 > safe.y1) dy = safe.y1 - f.y1;
+  if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return false;
+
+  const inside = (b, ox = 0, oy = 0) => b.x0 + ox >= safe.x0 - 1 && b.x1 + ox <= safe.x1 + 1 && b.y0 + oy >= safe.y0 - 1 && b.y1 + oy <= safe.y1 + 1;
+  const own = new Set(ids);
+  const seen = state.nodes.filter((n) => !own.has(n.id)).map(screenBox).filter((b) => inside(b)); // いま読めている言葉
+  let pushedOut = false;
+  if (seen.some((b) => !inside(b, dx, dy))) {
+    const all = unionBox([f, ...seen]);
+    const k = Math.min(W / (all.x1 - all.x0), H / (all.y1 - all.y0), 1);
+    if (view.s * k >= AUTO_MIN) {
+      // まとまりのまんなかを軸に引いてから、読める範囲におさまるところまでだけ動かす
+      const c = { x: (all.x0 + all.x1) / 2, y: (all.y0 + all.y1) / 2 };
+      const w = toWorld(c);
+      const hw = (all.x1 - all.x0) * k / 2, hh = (all.y1 - all.y0) * k / 2;
+      view.s *= k;
+      view.tx = clamp(c.x, safe.x0 + hw, safe.x1 - hw) - w.x * view.s;
+      view.ty = clamp(c.y, safe.y0 + hh, safe.y1 - hh) - w.y * view.s;
+      applyView(true);
+      saveSoon();
+      return true;
+    }
+    pushedOut = true;
+  }
   view.tx += dx; view.ty += dy;
   applyView(true);
+  if (pushedOut) pointToFit();
   saveSoon();
-  return { dx, dy };
+  return true;
+}
+
+/** 前からある言葉が画面の外へ出たことを、「全体を表示」のボタンで知らせる（自分で画面を動かすまで） */
+function pointToFit() {
+  $('#fit-btn').classList.add('peek');
+  if (!flags.peeked) { flags.peeked = true; toast('前の言葉は、右上の「全体を表示」で見られます', 4200); }
 }
 
 /** 名前が入ったあとで、もう一度おさまりを見る（なぞっている最中・指を置いている最中は動かさない） */
@@ -465,9 +511,10 @@ function spawn(worldPts, mood, chipAt, reveal = true) {
     return n.id;
   });
   render();
-  const moved = reveal ? ensureVisible(ids) : { dx: 0, dy: 0 };
-  showMood(mood, { x: chipAt.x + moved.dx, y: chipAt.y + moved.dy });
-  brain.spawn({ mood: mood.words, domain: pickDomain(mood), domains: mood.domains, avoid: names(), n: ids.length, theme: state.theme }, filler(ids))
+  const chipW = toWorld(chipAt); // 画面が動いても、なぞった場所に気分の札を出す
+  if (reveal) ensureVisible(ids);
+  showMood(mood, toScreen(chipW));
+  brain.spawn({ mood: mood.words, flavor: mood.flavor || '', domain: pickDomain(mood), domains: mood.domains, avoid: names(), n: ids.length, theme: state.theme }, filler(ids))
     .catch((e) => console.warn(e))
     .finally(() => { settle(ids); if (reveal) revealNamed(ids); });
 }
@@ -682,6 +729,7 @@ function reset() {
   pushHistory();
   state.nodes = []; state.links = []; state.groups = []; state.theme = '';
   view.tx = 0; view.ty = 0; view.s = 1;
+  $('#fit-btn').classList.remove('peek');
   applyView(true);
   render();
   save();

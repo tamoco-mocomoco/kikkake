@@ -207,8 +207,14 @@ console.log('■ AIの答えを整える');
 
 {
   // テーマがあるときのスワイプは、テーマを「リクエスト」として頼む（「ジャンル」の欄に入れない）
-  const ask = PROMPTS.themed({ theme: '文化祭の出し物', mood: '前へ進む・冒険・外の世界', avoid: ['演劇'], n: 3 }).at(-1).content;
-  check(ask.startsWith('リクエスト: 文化祭の出し物\n気分: 前へ進む') && !ask.includes('ジャンル') && ask.endsWith('3つ'), 'テーマを置いたあとのスワイプは、テーマを主役にして頼む');
+  const msgs = PROMPTS.themed({ theme: '文化祭の出し物', flavor: '冒険', avoid: ['演劇'], n: 3 });
+  const ask = msgs.at(-1).content;
+  check(ask.startsWith('リクエスト: 文化祭の出し物\n') && !ask.includes('ジャンル') && ask.endsWith('3つ（気分は「冒険」）'), 'テーマを置いたあとのスワイプは、テーマを主役にして頼む');
+  // 気分は1語だけを、数のあとに添える（言葉を並べると、ぼんやりしたテーマのとき気分のほうが勝つ）
+  check(msgs.every((m) => !/気分: /.test(m.content)) && !/・/.test(ask.split('\n').at(-1)), 'テーマがあるとき、気分は1語だけを添える');
+  check(moodFromStroke({ kind: 'swipe', dx: 0, dy: -200, len: 200, dur: 300 }).flavor === '夢' && !moodFromStroke({ kind: 'tap' }).flavor, 'なぞった向きから、添える気分を1語で決める（タップでは添えない）');
+  const plain = PROMPTS.themed({ theme: '文化祭の出し物', avoid: [], n: 1 }).at(-1).content;
+  check(plain === 'リクエスト: 文化祭の出し物\n1つ', 'タップでは、気分を添えずにテーマだけで頼む');
 }
 if (problems.length) { console.log(`\n直すところ ${problems.length}件`); process.exit(1); }
 console.log('\n問題なし');

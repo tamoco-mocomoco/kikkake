@@ -7,7 +7,7 @@
 //   具体化     … だれと・いつ・どこで・何にする、を足していく（家族と / 物語にする）
 // 長押しのメニュー（ひとこと指示・まわりと混ぜる・作り直す）は、文章や近くの言葉を手がかりに選ぶ。
 // 最近出した言葉と切り口は覚えておき、まだ出していないものを優先する。
-import { CONCEPTS, DOMAINS, WORDS } from './lexicon.js?v=12';
+import { CONCEPTS, DOMAINS, WORDS } from './lexicon.js?v=13';
 
 export { DOMAINS };
 
@@ -84,7 +84,8 @@ export function moodFromStroke(s) {
   if (wiggle > 1.45) { chips.push('あそび心'); words += '・あそび心・ゆらゆら'; domains.push('ふしぎと物語', '音と遊び'); }
   else if (speed > 1.3) { chips.push('いきおい'); words += '・いきおい・刺激'; domains.push('からだ'); }
   else if (speed < 0.35) { chips.push('じっくり'); words += '・おだやか・じっくり'; domains.push('暮らし'); }
-  return { chips, words, domains: [...new Set(domains)], hue: Math.round(deg + 20) % 360 };
+  // flavor: テーマがあるとき、小さなAIに添える気分（1語だけ。言葉を並べると、テーマより気分が勝ってしまう）
+  return { chips, words, flavor: dir.chip, domains: [...new Set(domains)], hue: Math.round(deg + 20) % 360 };
 }
 
 /** ムードに合うジャンルを1つ選ぶ（4回に1回は、ほかのジャンルから） */
