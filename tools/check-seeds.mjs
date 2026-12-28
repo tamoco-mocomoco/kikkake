@@ -1,7 +1,7 @@
 // 「AIなし」の言葉の選び方（js/seeds.js）の点検: `node tools/check-seeds.mjs`
 // 何百回か出してみて、話題がばらけていないかを数える。`--show` をつけると、出た言葉の例も表示する。
 import { seedSpawn, seedDeepen, seedGuide, seedAround, seedCrystal, seedFuse, seedRelate, relationText, themeReadable, moodFromStroke, pickDomain } from '../js/seeds.js';
-import { cleanName, parseItem, wishForm, PROMPTS } from '../js/brain.js';
+import { cleanName, parseItem, wishForm, unquote, PROMPTS } from '../js/brain.js';
 import { CONCEPTS, WORDS } from '../js/lexicon.js';
 
 const show = process.argv.includes('--show');
@@ -128,9 +128,33 @@ console.log('■ 長押し（テーマ・まわりと混ぜる）');
   check(weekend.some((x) => ['散歩', 'ピクニック', '映画', '読書', '昼寝', '喫茶店', 'ドライブ', '公園'].includes(x)), '「週末の過ごし方」から、休みの日の言葉が出る', weekend.join(' / '));
   check(themeReadable('文化祭の出し物') && !themeReadable('なんとなく'), '話題を読み取れない文を見分けられる');
   // 入力欄の例に出している文と、よくある目的は、AIなしでも話題を選べる
-  const common = ['文化祭の出し物', '週末の過ごし方', '送別会の出し物', '忘年会の余興', 'SNSに書くネタがほしい', '夏休みの自由研究', '転職を考えている', 'ダイエット', '節約したい', 'ひとりの時間の使い方'];
+  const common = ['文化祭の出し物', '週末の過ごし方', '送別会の出し物', '忘年会の余興', 'SNSに書くネタがほしい', '夏休みの自由研究', '転職を考えている', 'ダイエット', '節約したい', 'ひとりの時間の使い方',
+    '母の還暦祝いに何を贈るか', '卒論のテーマが決まらない', 'レポートの題材', '漫画のストーリー', '引っ越し先を決めたい', '資格を取りたい', 'ボランティアを始めたい', '人を喜ばせたい', '気分転換したい', '人前で話すのが苦手', 'カフェの新メニュー'];
   const unread = common.filter((t) => !themeReadable(t));
   check(unread.length === 0, '入力欄の例の文や、よくある目的から、話題を選べる', unread.join(' / '));
+  const gift = seedGuide({ text: '母の還暦祝いに何を贈るか', n: 4 }).map((o) => o.name);
+  check(gift.some((x) => ['プレゼント', '花束', '手紙', 'ケーキ', 'アルバム', 'サプライズ', '温泉', '記念日'].includes(x)), '「還暦祝いに何を贈るか」から、お祝いの言葉が出る', gift.join(' / '));
+  // 文の一部に、たまたま辞書の言葉が入っているだけのときは拾わない
+  const stray = [['定年後にやりたいこと', 'たいこ'], ['知りたいことを調べる', 'たいこ'], ['父の日のプレゼント', 'プレゼン'], ['父の日のプレゼント', '会議'], ['まちがいをなくしたい', '商店街']]
+    .filter(([text, word]) => { for (let i = 0; i < 12; i++) if (seedGuide({ text, n: 4 }).some((o) => o.name === word)) return true; return false; });
+  check(stray.length === 0, '「やりたいこと」の中の「たいこ」、「プレゼント」の中の「プレゼン」を拾わない', stray.map((x) => x.join('→')).join(' / '));
+  check(!themeReadable('まちがいをなくしたい'), '「まちがい」を、まちの話題として読まない');
+  const who = seedGuide({ text: 'だれと渡すか', focus: 'お祝い', n: 3 }).map((o) => o.name);
+  check(who.length === 3 && who.every((x) => /と$|で$/.test(x)), '「だれと」と頼んだら、「家族と」のような言葉だけが出る（いぬ・てんぐ を出さない）', who.join(' / '));
+  // テーマがあるとき、タップで出る近い言葉はテーマに寄せる
+  let themed = 0;
+  for (let i = 0; i < 20; i++) { const got = seedDeepen('プレゼント', 3, [], [], { theme: '母の還暦祝いに何を贈るか' }).map((o) => o.name); if (got.some((x) => ['サプライズ', '誕生日', 'リボン', 'お祝い'].includes(x)) && !got.includes('ツリー')) themed++; }
+  check(themed >= 18, 'テーマがあるとき、タップで出る言葉がテーマに寄る（「還暦祝い」で「プレゼント」→ 誕生日・お祝い。ツリーは出さない）', `${themed}/20`);
+  // 2段目（見出し語をタップして出た枝の言葉）をタップしても、型で作った言葉ばかりにならない
+  let formulaic = 0, tried = 0;
+  for (const w of CONCEPTS.values()) {
+    const kids = seedDeepen(w.name, 3, [], []).map((o) => o.name);
+    const k0 = kids.find((x) => WORDS.has(x) && !CONCEPTS.has(x));
+    if (!k0) continue;
+    tried++;
+    if (seedDeepen(k0, 3, [w.name, ...kids], [w.name]).filter((o) => o.name.includes(k0)).length >= 2) formulaic++;
+  }
+  check(tried > 300 && formulaic <= tried * 0.02, '2段目の言葉をタップしても、「夜明けの焼き目」「焼き目を記録する」のような型の言葉は1つまで', `${formulaic}/${tried}`);
   const party = seedGuide({ text: '送別会の出し物', n: 4 }).map((o) => o.name);
   check(party.some((x) => ['乾杯', 'クイズ', 'カラオケ', '手品', '合唱', 'スピーチ', 'サプライズ', '花束'].includes(x)), '「送別会の出し物」から、会の言葉が出る', party.join(' / '));
 }
@@ -185,13 +209,22 @@ console.log('■ つなぐ・キッカケにする');
 {
   // テーマ（何もない所に書いたひとこと）の下の「リストにする」は、テーマにつけた言葉として扱わない
   const p = { names: ['灯台', '港', '霧', 'リストにする', 'ご近所さんと'], asks: ['新しい企画のネタがほしい'], theme: '新しい企画のネタがほしい' };
-  const a = seedCrystal(p);
+  const a = seedCrystal({ ...p, touched: ['リストにする'] });
   check(!a.title.includes('ほしいを') && a.wish.startsWith('テーマは「新しい企画のネタがほしい」です。') && a.wish.split('新しい企画のネタがほしい').length === 2 && a.wish.includes('リストにしたい'),
     'テーマは文の先頭に1度だけ書き、「〜にする」の相手にしない', `${a.title}｜${a.wish}`);
+  // 話題を選べなかったときに代わりに出た切り口は、触っていなければ条件として書かない
+  const bare = seedCrystal(p);
+  check(!bare.wish.includes('条件は') && !bare.wish.includes('リストにしたい'), '頼んでも触ってもいない「ご近所さんと」「リストにする」を、条件として書かない', bare.wish);
+  // 言葉をタップして横に出ただけの「家の中で」「名前をつける」も同じ。タップしたものだけを書く
+  const q = { names: ['おすすめの研究', '研究', '学会', '家の中で', '名前をつける'], parents: { 学会: 'おすすめの研究', 家の中で: 'おすすめの研究', 名前をつける: 'おすすめの研究', おすすめの研究: '研究' }, theme: '卒論のテーマが決まらない' };
+  const loose = seedCrystal(q);
+  check(!loose.wish.includes('条件は') && !loose.wish.includes('名前をつけたい') && !loose.title.includes('名前をつける'), '出てきただけの具体化を、希望や条件として書かない', `${loose.title}｜${loose.wish}`);
+  const picked = seedCrystal({ ...q, touched: ['おすすめの研究', '名前をつける'] });
+  check(picked.wish.includes('名前をつけたい') && !picked.wish.includes('家の中で'), 'タップした具体化は、希望として書く', `${picked.title}｜${picked.wish}`);
   const b = seedCrystal({ ...p, variant: 1 });
   check(a.title !== b.title && a.wish !== b.wish, '「別の案にする」で、主役の言葉が変わる', `${a.title} → ${b.title}`);
-  const made = seedCrystal({ names: ['温泉', '物語にする', '卓球'], parents: { 物語にする: '温泉' } });
-  check(made.title === '温泉を物語にする', '言葉につけた「〜にする」は、これまでどおり主役になる', made.title);
+  const made = seedCrystal({ names: ['温泉', '物語にする', '卓球'], parents: { 物語にする: '温泉' }, touched: ['温泉', '物語にする'] });
+  check(made.title === '温泉を物語にする', '言葉につけてタップした「〜にする」は、これまでどおり主役になる', made.title);
 }
 
 // ---------- AIの答えを整える ----------
@@ -213,6 +246,15 @@ console.log('■ AIの答えを整える');
   // 気分は1語だけを、数のあとに添える（言葉を並べると、ぼんやりしたテーマのとき気分のほうが勝つ）
   check(msgs.every((m) => !/気分: /.test(m.content)) && !/・/.test(ask.split('\n').at(-1)), 'テーマがあるとき、気分は1語だけを添える');
   check(moodFromStroke({ kind: 'swipe', dx: 0, dy: -200, len: 200, dur: 300 }).flavor === '夢' && !moodFromStroke({ kind: 'tap' }).flavor, 'なぞった向きから、添える気分を1語で決める（タップでは添えない）');
+  // タップ: テーマがあるときだけ「考えていること」として添える
+  const tapThemed = PROMPTS.deepen({ name: '花束', lineage: [], avoid: [], n: 3, theme: '母の還暦祝いに何を贈るか' });
+  const tapPlain = PROMPTS.deepen({ name: '花束', lineage: [], avoid: [], n: 3 });
+  check(tapThemed.at(-1).content.startsWith('考えていること: 母の還暦祝いに何を贈るか\n「花束」を具体的に3つ') && tapThemed.at(-1).role === 'user' && tapThemed.length === tapPlain.length + 2
+    && !tapPlain.some((m) => m.content.includes('考えていること')), '内蔵AIへのタップの頼み方: テーマがあるときだけ「考えていること」を添える', tapThemed.at(-1).content);
+  check(parseItem('🍁 カボチャとシナモンのチーズケーキ')?.name === 'カボチャとシナモンのチーズケーキ' && parseItem('🍁 カボチャとシナモンとナッツのチーズケーキ') === null,
+    '内蔵AIの長い名前は、途中で切らない（16文字までそのまま、それより長いものは使わない）');
+  check(unquote('「秋の新メニューを作りたいです。」') === '秋の新メニューを作りたいです。' && unquote('「和洋の誘惑」シリーズで新しい味を作りたいです。') === '「和洋の誘惑」シリーズで新しい味を作りたいです。',
+    '文の全体を包むかっこだけを外す（文の先頭にある「〜」は残す）');
   const plain = PROMPTS.themed({ theme: '文化祭の出し物', avoid: [], n: 1 }).at(-1).content;
   check(plain === 'リクエスト: 文化祭の出し物\n1つ', 'タップでは、気分を添えずにテーマだけで頼む');
 }

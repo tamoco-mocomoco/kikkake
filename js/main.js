@@ -1,7 +1,7 @@
 // キッカケ: なぞる・タップ・囲む・つなぐ・長押し で連想を育てるキャンバス
-import { Brain, MODELS, modelByKey } from './brain.js?v=13';
-import { qrSvg } from './qr.js?v=13';
-import { moodFromStroke, pickDomain, relationText, themeReadable } from './seeds.js?v=13';
+import { Brain, MODELS, modelByKey } from './brain.js?v=14';
+import { qrSvg } from './qr.js?v=14';
+import { moodFromStroke, pickDomain, relationText, themeReadable } from './seeds.js?v=14';
 
 const $ = (s) => document.querySelector(s);
 const stage = $('#stage');
@@ -1040,12 +1040,13 @@ const SUMMARY_MAX = 40; // 依頼文に入れる言葉の数
 function summarize() {
   const done = state.nodes.filter((n) => !n.pending);
   let ns = done;
+  // 手をかけた言葉（囲んだ・つないだ・深めた・ひとこと）
+  const touched = new Set();
+  for (const g of state.groups) { touched.add(g.child); for (const m of g.members) touched.add(m); }
+  for (const l of state.links) { touched.add(l.a); touched.add(l.b); }
+  for (const n of done) { if (n.parent) touched.add(n.parent); if (n.kind === 'note') touched.add(n.id); }
   if (done.length > SUMMARY_MAX) {
-    // 多いときは、手をかけた言葉（囲んだ・つないだ・深めた・ひとこと）と新しい言葉を残し、触っていない古い言葉から省く
-    const touched = new Set();
-    for (const g of state.groups) { touched.add(g.child); for (const m of g.members) touched.add(m); }
-    for (const l of state.links) { touched.add(l.a); touched.add(l.b); }
-    for (const n of done) { if (n.parent) touched.add(n.parent); if (n.kind === 'note') touched.add(n.id); }
+    // 多いときは、手をかけた言葉と新しい言葉を残し、触っていない古い言葉から省く
     const rank = new Map(done.map((n, i) => [n.id, i + (touched.has(n.id) ? done.length : 0)]));
     const keep = new Set(done.slice().sort((a, b) => rank.get(b.id) - rank.get(a.id)).slice(0, SUMMARY_MAX).map((n) => n.id));
     ns = done.filter((n) => keep.has(n.id));
@@ -1077,7 +1078,8 @@ function summarize() {
   // テーマを書いたあとに出した言葉を、その前の言葉より先に（テーマが、いま考えたいこと）
   const themeAt = state.theme ? ns.findIndex((n) => n.kind === 'note' && !n.parent && n.name === state.theme) : -1;
   const old = (n) => themeAt >= 0 && ns.indexOf(n) < themeAt;
-  const rank = (n) => (n.kind === 'fusion' ? 0 : linked.includes(n.id) ? 1 : n.kind === 'child' ? 2 : 3) + (old(n) ? 4 : 0);
+  // 自分でタップして深めた言葉を、出てきただけの言葉より先に
+  const rank = (n) => (n.kind === 'fusion' ? 0 : linked.includes(n.id) ? 1 : touched.has(n.id) ? 2 : n.kind === 'child' ? 3 : 4) + (old(n) ? 5 : 0);
   const words = ns.filter((n) => n.kind !== 'note');
   const top = words.slice().sort((x, y) => rank(x) - rank(y)).map((n) => n.name);
   const asks = ns.filter((n) => n.kind === 'note').map((n) => n.name); // 長押しで書いた指示
@@ -1090,14 +1092,14 @@ function summarize() {
     for (let i = 0; p && p.kind === 'note' && i < 8; i++) p = p.parent && ns.find((x) => x.id === p.parent);
     if (p) parents[n.name] = p.name;
   }
-  return { text: text.trim(), names: top, fusions: made, parents, asks };
+  return { text: text.trim(), names: top, fusions: made, parents, asks, touched: words.filter((n) => touched.has(n.id)).map((n) => n.name) };
 }
 
 const promptTail = (text) => `\n\n${text}\n\nこのイメージをヒントに、最初の一歩を一緒に考えてください。\nまず、私の好みや状況を知るための質問を2〜3個してください。`;
 let crystalRun = 0;
 let crystalVariant = 0; // 「別の案にする」を押した回数
 async function crystallize(again = false) {
-  const { text, names: top, fusions: made, parents, asks } = summarize();
+  const { text, names: top, fusions: made, parents, asks, touched } = summarize();
   if (top.length < 2) return;
   const run = ++crystalRun;
   crystalVariant = again ? crystalVariant + 1 : 0;
@@ -1113,7 +1115,7 @@ async function crystallize(again = false) {
   openOverlay('#result');
   updateChrome();
   if (padClient) return sendAct({ type: 'crystallize', variant: crystalVariant }); // スマホ: まとめるのは親の画面。できたら返事が届く
-  const res = await brain.crystallize({ summary: text, names: top, fusions: made, parents, asks, theme: state.theme, variant: crystalVariant });
+  const res = await brain.crystallize({ summary: text, names: top, fusions: made, parents, asks, theme: state.theme, variant: crystalVariant, touched });
   if (run !== crystalRun) return;
   title.classList.remove('thinking');
   title.textContent = res.title;
@@ -1468,10 +1470,10 @@ function flashStroke(pts, hue) {
 
 /** スマホからの「キッカケにする」: まとめて、そのスマホに返す（この画面には出さない） */
 async function crystallizeFor(id, variant = 0) {
-  const { text, names: top, fusions: made, parents, asks } = summarize();
+  const { text, names: top, fusions: made, parents, asks, touched } = summarize();
   if (top.length < 2) return replyTo(id, { type: 'toast', text: 'もう少し広げてから押してみてください' });
   flags.crystallized = true;
-  const res = await brain.crystallize({ summary: text, names: top, fusions: made, parents, asks, theme: state.theme, variant });
+  const res = await brain.crystallize({ summary: text, names: top, fusions: made, parents, asks, theme: state.theme, variant, touched });
   return replyTo(id, { type: 'crystal', title: res.title, prompt: `${res.wish}${promptTail(text)}` });
 }
 
