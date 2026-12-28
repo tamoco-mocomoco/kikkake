@@ -3,7 +3,7 @@
 //   builtin : ブラウザ内蔵AI (Chrome などの Prompt API)。ダウンロード不要でいちばん早い
 //   webllm  : WebLLM (WebGPU) でモデルをダウンロードして端末上で実行
 //   seed    : AIなし（辞書の言葉のネットワークをたどる。seeds.js / lexicon.js）
-import { seedSpawn, seedDeepen, seedFuse, seedRelate, seedCrystal, seedGuide, seedAround, seedRemake, emojiFor } from './seeds.js?v=8';
+import { seedSpawn, seedDeepen, seedFuse, seedRelate, seedCrystal, seedGuide, seedAround, seedRemake, emojiFor } from './seeds.js?v=9';
 
 const WEBLLM_URL = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm';
 const PARALLEL = 10; // モデルのダウンロード並列数（WebLLM標準の4より回線を使い切れる）
@@ -549,7 +549,7 @@ export class Brain {
   /** スワイプ → n個の連想 */
   spawn({ mood, domain, domains, avoid, n, theme = '' }, onItem) {
     const fill = (got) => {
-      const rest = seedSpawn(domains, n - got.length, [...avoid, ...got.map((g) => g.name)], theme);
+      const rest = seedSpawn(domains, n - got.length, [...avoid, ...got.map((g) => g.name)], theme, domain);
       rest.forEach(onItem);
     };
     if (this.mode === 'remote') return this._askItems('spawn', { mood, domain, theme, avoid: avoid.slice(-40) }, n, avoid, onItem).then(fill);

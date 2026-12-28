@@ -1,13 +1,13 @@
 // AIなし: AIを使わずに、辞書の言葉で連想を広げる仕組みと、ジェスチャー → ムードの対応表
 //
-// 似た結果ばかりにならないよう、次の4つを組み合わせる。
-//   つながり … 辞書 (lexicon.js) の言葉のネットワークをたどる（温泉 → 浴衣 → 花火）
-//   ずらし   … 時間・大きさ・五感・問いなどの切り口で見方を変える（100年後の温泉）
-//   飛躍     … 遠いジャンルの言葉とぶつける（ロボットのための温泉）
-//   具体化   … だれと・いつ・どこで・何にする、を足していく（家族と / 物語にする）
+// 話題がばらけないよう、いつも「近い言葉」を軸にして、次の4つを組み合わせる。
+//   つながり   … 辞書 (lexicon.js) の言葉のネットワークをたどる（温泉 → 浴衣 → 花火）
+//   ずらし     … 時間・大きさ・五感・問いなどの切り口で見方を変える（100年後の温泉）
+//   かけあわせ … 近い言葉と組み合わせる（雪景色の温泉）。遠い言葉とぶつけるのは「意外な」と頼まれたときだけ
+//   具体化     … だれと・いつ・どこで・何にする、を足していく（家族と / 物語にする）
 // 長押しのメニュー（ひとこと指示・まわりと混ぜる・作り直す）は、文章や近くの言葉を手がかりに選ぶ。
 // 最近出した言葉と切り口は覚えておき、まだ出していないものを優先する。
-import { CONCEPTS, DOMAINS, WORDS } from './lexicon.js?v=8';
+import { CONCEPTS, DOMAINS, WORDS } from './lexicon.js?v=9';
 
 export { DOMAINS };
 
@@ -87,7 +87,7 @@ export function moodFromStroke(s) {
   return { chips, words, domains: [...new Set(domains)], hue: Math.round(deg + 20) % 360 };
 }
 
-/** ムードに合うジャンルを1つ選ぶ（ときどき寄り道する） */
+/** ムードに合うジャンルを1つ選ぶ（4回に1回は、ほかのジャンルから） */
 export function pickDomain(mood) {
   return Math.random() < 0.75 ? pick(mood.domains) : pick(Object.keys(DOMAINS));
 }
@@ -128,7 +128,7 @@ const TWISTS = [
   ['ask', '🤔', (x) => `${x}って何だろう`],
 ].map(([group, emoji, make, kinds], i) => ({ id: `t${i}`, group, emoji, make, kinds }));
 
-// ---------- 飛躍: 遠い言葉とぶつける。[もとの言葉の種類][ぶつける言葉の種類] ----------
+// ---------- かけあわせ: 2つの言葉をひとつの名前にする形。[もとの言葉の種類][足す言葉の種類] ----------
 const LEAP_DEFAULT = {
   p: [(x, y) => `${y}の${x}`, (x, y) => `${y}で出会う${x}`],
   h: [(x, y) => `${y}と${x}`, (x, y) => `${y}のための${x}`, (x, y) => `${y}がつくる${x}`],
@@ -211,46 +211,94 @@ function core(name) {
   return { text: len(name) <= 7 ? name : [...name].slice(0, 6).join(''), kind: w?.kind || '?' };
 }
 
+// ---------- 近さ ----------
+const CLOSE = new Map();
+/**
+ * ある言葉に近い見出し語 → 近さ（3以上: じかにつながる / 2: 同じ連想を2つ持つ、または同じジャンルで1つ持つ / 1: うすくつながる）
+ * じかにつながる +3、同じ連想を持つごとに +1、同じジャンルなら +1
+ */
+function closeTo(name) {
+  if (CLOSE.has(name)) return CLOSE.get(name);
+  const score = new Map();
+  const w = WORDS.get(name);
+  const home = CONCEPTS.get(name)?.domain;
+  if (w) {
+    for (const o of CONCEPTS.values()) {
+      if (o.name === name) continue;
+      const x = WORDS.get(o.name);
+      let s = w.links.has(o.name) || x.links.has(name) ? 3 : 0;
+      for (const l of w.links) if (x.links.has(l)) s += 1;
+      if (s && home && o.domain === home) s += 1; // ジャンルが同じだけでは「近い」としない
+      if (s) score.set(o.name, s);
+    }
+  }
+  CLOSE.set(name, score);
+  return score;
+}
+
+/**
+ * 近い見出し語を、近い順に。同じくらいの近さなら、まだ出していないものを先に
+ * @param {number} [min] これより近さが小さいものは入れない（2 = はっきり近いものだけ）
+ */
+function neighbors(name, taken, min = 1) {
+  const score = closeTo(name);
+  const tier = (x) => Math.min(score.get(x), 3);
+  return freshFirst([...score.keys()].filter((x) => score.get(x) >= min && !taken.has(norm(x))), (x) => `w:${x}`).sort((a, b) => tier(b) - tier(a));
+}
+
 // ---------- 広げる ----------
 /**
- * スワイプ: ムードのジャンルを中心に、3つに1つは別ジャンルへ寄り道する。
- * theme（長押しで書いたテーマ）があるときは、3つに2つをその話題から出す。
+ * スワイプ: ひとつの話題にまとまった言葉を返す。
+ * まず中心になる言葉を1つ選び（home のジャンル → ムードのジャンルの順）、残りはその言葉に近いものでそろえる。
+ * theme（長押しで書いたテーマ）があるときは、その話題の言葉を先に出し、足りない分はテーマの言葉に近いもので補う。
+ * @param {string[]} domains ムードに合うジャンル
+ * @param {string} [home] 今回の中心にしたいジャンル
  */
-export function seedSpawn(domains, n, avoid = [], theme = '') {
+export function seedSpawn(domains, n, avoid = [], theme = '', home = '') {
   const taken = new Set(avoid.map(norm));
-  const all = Object.keys(DOMAINS);
-  const main = shuffled(domains.filter((d) => DOMAINS[d]));
-  const themed = theme ? ranked(poolFor(readText(theme), true)) : [];
   const out = [];
-  for (let i = 0; i < n; i++) {
-    if (themed.length && i % 3 !== 2) {
-      const name = themed.find((x) => !taken.has(norm(x)));
-      if (name) { taken.add(norm(name)); touch(`w:${name}`); out.push({ emoji: WORDS.get(name).emoji, name }); continue; }
+  const push = (name) => { taken.add(norm(name)); touch(`w:${name}`); out.push({ emoji: WORDS.get(name).emoji, name }); };
+
+  let center = null; // 話題の中心
+  if (theme) {
+    const read = readText(theme);
+    for (const name of ranked(poolFor(read, true))) {
+      if (out.length >= n) break;
+      if (!taken.has(norm(name))) push(name);
     }
-    const detour = !main.length || (i % 3 === 2 && !themed.length);
-    const order = detour
-      ? [...shuffled(all.filter((d) => !main.includes(d))), ...main]
-      : [main[(i - Math.floor(i / 3)) % main.length], ...shuffled(all)];
+    center = read.hits[0]?.name || out[0]?.name || null;
+  }
+  // テーマの言葉が足りないぶんは、テーマの言葉にはっきり近いもので補う
+  if (center) for (const name of neighbors(center, taken, 2)) { if (out.length >= n) break; push(name); }
+
+  // ひとまとまり: 中心になる言葉を1つ選び、残りはそれに近い言葉でそろえる
+  const all = Object.keys(DOMAINS);
+  const order = [...new Set([home, ...shuffled(domains), ...shuffled(all)])].filter((d) => DOMAINS[d]);
+  for (let round = 0; out.length < n && round < n; round++) {
+    const need = n - out.length - 1;
+    let next = null;
     for (const d of order) {
-      const name = freshFirst(DOMAINS[d], (x) => `w:${x}`).find((x) => !taken.has(norm(x)));
-      if (!name) continue;
-      taken.add(norm(name));
-      touch(`w:${name}`);
-      out.push({ emoji: CONCEPTS.get(name).emoji, name });
-      break;
+      // 近い言葉がまだ残っているものを中心にする
+      const fresh = freshFirst(DOMAINS[d], (x) => `w:${x}`).filter((x) => !taken.has(norm(x)));
+      next = fresh.find((x) => neighbors(x, taken, 2).length >= need) || fresh.find((x) => neighbors(x, taken).length >= need) || fresh[0];
+      if (next) break;
     }
+    if (!next) break;
+    push(next);
+    for (const name of neighbors(next, taken)) { if (out.length >= n) break; push(name); }
   }
   return out;
 }
 
 /**
- * タップ: 言葉の種類に合わせて、つながり・ずらし・飛躍・具体化を混ぜて返す
+ * タップ: 言葉の種類に合わせて、つながり・ずらし・かけあわせ・具体化を混ぜて返す
  * @param {string} name 深掘りする言葉
  * @param {number} n
  * @param {string[]} avoid すでに画面にある言葉
  * @param {string[]} lineage 親をさかのぼった言葉
+ * @param {{far?: boolean}} [opts] far: 遠いジャンルの言葉とぶつける（「意外な」と頼まれたとき）
  */
-export function seedDeepen(name, n, avoid = [], lineage = []) {
+export function seedDeepen(name, n, avoid = [], lineage = [], { far = false } = {}) {
   const taken = new Set([...avoid, name, ...lineage].map(norm));
   const out = [];
   const usedGroups = new Set();
@@ -268,8 +316,10 @@ export function seedDeepen(name, n, avoid = [], lineage = []) {
     for (const a of lineage.slice().reverse()) { const w = WORDS.get(a) || baseOf(a); if (w) return w; }
     return null;
   };
-  const word = info.word || info.base || ancestor();
-  const subject = info.type === 'word' ? name : info.type === 'free' ? name : null; // ずらし・飛躍の対象
+  // 「温泉を数える」のように親の言葉をふくむ名前は、その親をたどる（「数える」のほうをたどらない）
+  const parentIn = lineage.slice().reverse().map((a) => WORDS.get(a)).find((w) => w && w.name !== name && name.includes(w.name));
+  const word = info.word || parentIn || info.base || ancestor();
+  const subject = info.type === 'word' ? name : info.type === 'free' ? name : null; // ずらし・かけあわせの対象
   const kind = info.type === 'word' ? info.word.kind : '?';
 
   const gens = {
@@ -293,9 +343,12 @@ export function seedDeepen(name, n, avoid = [], lineage = []) {
     },
     leap() {
       if (!subject || len(subject) > 7 || !twistable(subject, kind)) return false;
+      // ふだんは、はっきり近い言葉と組み合わせる。遠いジャンルの言葉とぶつけるのは far のときだけ
       const home = CONCEPTS.get(subject)?.domain;
-      const far = [...CONCEPTS.values()].filter((c) => c.domain !== home && len(c.name) <= 6 && !taken.has(norm(c.name)));
-      for (const y of freshFirst(far, (c) => `w:${c.name}`).slice(0, 12)) {
+      const cands = far
+        ? freshFirst([...CONCEPTS.values()].filter((c) => c.domain !== home && len(c.name) <= 6 && !taken.has(norm(c.name))), (c) => `w:${c.name}`)
+        : neighbors(word?.name || subject, taken, 2).map((x) => CONCEPTS.get(x)).filter((c) => len(c.name) <= 6 && !subject.includes(c.name) && !c.name.includes(subject));
+      for (const y of cands.slice(0, 12)) {
         const table = (LEAPS[kind] || LEAP_DEFAULT)[y.kind] || LEAP_DEFAULT[y.kind];
         if (add(y.emoji, pick(table)(subject, y.name))) { touch(`w:${y.name}`); return true; }
       }
@@ -318,8 +371,9 @@ export function seedDeepen(name, n, avoid = [], lineage = []) {
   let plan;
   if (info.type === 'word') {
     const open = [...info.word.links].filter((x) => !taken.has(norm(x))).length;
-    const wild = Math.random() < 0.5 ? 'twist' : 'leap';
-    if (open >= 2) plan = Math.random() < 0.7 ? ['near', 'near', wild] : ['near', 'twist', 'leap'];
+    const wild = far ? 'leap' : Math.random() < 0.6 ? 'twist' : 'leap';
+    if (far) plan = ['leap', 'near', 'leap']; // 「意外な」と頼まれたとき: 遠い言葉とぶつけたものを先に
+    else if (open >= 2) plan = Math.random() < 0.7 ? ['near', 'near', wild] : ['near', 'twist', 'leap'];
     else if (open === 1) plan = ['near', 'twist', 'leap'];
     else plan = ['twist', 'leap', ['make']];
   } else if (info.type === 'composed') {
@@ -338,7 +392,17 @@ export function seedDeepen(name, n, avoid = [], lineage = []) {
     if (run(step)) continue;
     backups.some((b) => b !== step && run(b));
   }
-  if (out.length < n) out.push(...seedSpawn(shuffled(Object.keys(DOMAINS)).slice(0, 2), n - out.length, [...taken]));
+  // それでも足りないとき: もとの言葉に近い見出し語 → 同じジャンルの言葉
+  if (out.length < n && word) {
+    for (const nm of neighbors(word.name, taken)) {
+      if (out.length >= n) break;
+      if (add(WORDS.get(nm).emoji, nm)) touch(`w:${nm}`);
+    }
+  }
+  if (out.length < n) {
+    const d0 = CONCEPTS.get(word?.name)?.domain;
+    out.push(...seedSpawn(d0 ? [d0] : shuffled(Object.keys(DOMAINS)).slice(0, 2), n - out.length, [...taken], '', d0));
+  }
   return shuffled(out.slice(0, n));
 }
 
@@ -665,7 +729,7 @@ export function seedGuide({ text = '', focus = null, around = [], n, avoid = [],
   } else if (read.cats.length) plan = Array(n).fill('chip');
   else plan = [];
   if (f && read.conds.length) plan.unshift('cond');
-  if (read.wild) { if (f) plan = plan.slice(0, Math.max(n - 1, 0)); else plan = [...plan.slice(0, Math.max(n - 2, 0)), 'wild', 'wild']; } // もとの言葉があれば、下のずらし・飛躍にまかせる
+  if (read.wild) { if (f) plan = plan.slice(0, Math.max(n - 1, 0)); else plan = [...plan.slice(0, Math.max(n - 2, 0)), 'wild', 'wild']; } // もとの言葉があれば、下で遠い言葉とぶつける
   for (const step of plan) {
     if (out.length >= n) break;
     if (!gens[step]() && found) gens.word();
@@ -674,7 +738,7 @@ export function seedGuide({ text = '', focus = null, around = [], n, avoid = [],
   if (out.length < n) {
     const subject = focus || (len(text) <= 7 ? text : null);
     const rest = subject
-      ? seedDeepen(subject, n - out.length, [...taken], lineage)
+      ? seedDeepen(subject, n - out.length, [...taken], lineage, { far: read.wild })
       : ['ask', 'make', 'who', 'where'].slice(0, n - out.length).map((cat) => {
         const c = freshFirst(CHIPS_BY_CAT[cat], (x) => `c:${x.name}`).find((x) => !taken.has(norm(x.name)));
         touch(`c:${c.name}`);
