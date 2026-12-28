@@ -3,7 +3,7 @@
 //   builtin : ブラウザ内蔵AI (Chrome などの Prompt API)。ダウンロード不要でいちばん早い
 //   webllm  : WebLLM (WebGPU) でモデルをダウンロードして端末上で実行
 //   seed    : AIなし（辞書の言葉のネットワークをたどる。seeds.js / lexicon.js）
-import { seedSpawn, seedDeepen, seedFuse, seedRelate, seedCrystal, seedGuide, seedAround, seedRemake, emojiFor } from './seeds.js?v=10';
+import { seedSpawn, seedDeepen, seedFuse, seedRelate, seedCrystal, seedGuide, seedAround, seedRemake, emojiFor } from './seeds.js?v=11';
 
 const WEBLLM_URL = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm';
 const PARALLEL = 10; // モデルのダウンロード並列数（WebLLM標準の4より回線を使い切れる）
@@ -92,7 +92,7 @@ const chat = (...turns) => turns.map((content, i) => ({ role: i % 2 ? 'assistant
 
 // お手本に出した言葉は、そのまま返ってきても採用しない
 const SHOT_WORDS = ['風鈴', 'スイカ割り', '花火大会', 'ランドセル', '放課後の教室', '弾き語りライブ', '夜のプレイリスト', 'ピアノの練習', 'スパイスカレー作り', 'キャンプのカレー', 'カレー屋めぐり',
-  'ジグソーパズル', 'クッキー作り', '映画マラソン', '近所の銭湯めぐり', '無料の足湯', 'おうちで入浴剤'];
+  'ジグソーパズル', 'クッキー作り', '映画マラソン', '近所の銭湯めぐり', '無料の足湯', 'おうちで入浴剤', '思い出スライド上映', '昔ながらの駄菓子屋'];
 
 export const PROMPTS = {
   spawn: ({ mood, domain, avoid, n }) => chat(
@@ -107,6 +107,21 @@ ${RULES}
     'お題: ふりかえる・なつかしさ\nジャンル: 学校\n2つ',
     '🎒 ランドセル\n🏫 放課後の教室',
     `お題: ${mood}\nジャンル: ${domain}${avoid.length ? `\n使わない言葉: ${avoid.join('、')}` : ''}\n${n}つ`,
+  ),
+
+  // テーマを置いたあとのスワイプ。テーマを主役（リクエスト）にして、なぞった気分は味つけにとどめる
+  themed: ({ theme, mood, avoid, n }) => chat(
+    `連想ゲームです。リクエストに合う、絵に描ける具体的なモノ・場所・できごとを答えてください。「気分」は選ぶときの味つけです。リクエストから離れないでください。
+
+${RULES}
+
+リクエスト: 雨の日に家でできること
+気分: にぎやか・あそび心
+3つ`,
+    '🧩 ジグソーパズル\n🍪 クッキー作り\n🎬 映画マラソン',
+    'リクエスト: 文化祭の出し物を考えたい\n気分: ふりかえる・なつかしさ\n2つ',
+    '🎞️ 思い出スライド上映\n🍡 昔ながらの駄菓子屋',
+    `リクエスト: ${theme}\n気分: ${mood}${avoid.length ? `\n使わない言葉: ${avoid.join('、')}` : ''}\n${n}つ`,
   ),
 
   deepen: ({ name, lineage, avoid, n }) => chat(
@@ -566,7 +581,9 @@ export class Brain {
     return this._enqueue(async () => {
       let got = [];
       try {
-        got = await this._items(PROMPTS.spawn({ mood, domain: theme || domain, avoid: avoid.slice(-12), n }), n, avoid, onItem, 30 * n);
+        // テーマがあるときは、ジャンルの欄に入れるのではなく、長押しのひとこと指示と同じ「リクエスト」として頼む
+        const prompt = theme ? PROMPTS.themed({ theme, mood, avoid: avoid.slice(-12), n }) : PROMPTS.spawn({ mood, domain, avoid: avoid.slice(-12), n });
+        got = await this._items(prompt, n, theme ? [...avoid, theme] : avoid, onItem, 30 * n);
       } catch (e) { console.warn('[kikkake] spawn fallback', e); }
       fill(got);
     });

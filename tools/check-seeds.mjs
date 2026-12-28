@@ -1,7 +1,7 @@
 // 「AIなし」の言葉の選び方（js/seeds.js）の点検: `node tools/check-seeds.mjs`
 // 何百回か出してみて、話題がばらけていないかを数える。`--show` をつけると、出た言葉の例も表示する。
 import { seedSpawn, seedDeepen, seedGuide, seedAround, seedCrystal, seedRelate, relationText, themeReadable, moodFromStroke, pickDomain } from '../js/seeds.js';
-import { cleanName, parseItem } from '../js/brain.js';
+import { cleanName, parseItem, PROMPTS } from '../js/brain.js';
 import { CONCEPTS, WORDS } from '../js/lexicon.js';
 
 const show = process.argv.includes('--show');
@@ -79,6 +79,26 @@ console.log('■ 深める（タップ）');
   if (show) console.log(examples.map((e) => `      ${e}`).join('\n'));
 }
 {
+  // ふつうのタップでは、型にはめて作る言葉（〜図鑑、〜と〜 など）は1回に1つまで。場所や気持ちの言葉に合わない形は出さない
+  let many = 0;
+  const odd = new Set();
+  for (let r = 0; r < 3; r++) {
+    for (const [name, c] of CONCEPTS) {
+      const made = seedDeepen(name, 3, [name], []).map((o) => o.name).filter((x) => !WORDS.has(x));
+      if (made.length > 1) many++;
+      for (const x of made) {
+        // 見出し語そのもの（「空飛ぶ車」など）は取りのぞいてから、足した部分の形を見る
+        const affix = [...CONCEPTS.keys()].filter((k) => x.includes(k)).sort((p, q) => len(q) - len(p)).reduce((t, k) => t.replace(k, ''), x);
+        if (/で出会う|みたいな|のない世界|さかさまの|しゃべる|空飛ぶ|100年後の|大昔の/.test(affix)) odd.add(x);
+        if (c.kind === 'p' && (/(はかせ|名人)$/.test(x) || x === `${name}と${x.slice(len(name) + 1)}`)) odd.add(x);
+        if (['ねむい', 'てれくさい', 'まよう', 'ありがとう', 'ごめんね', 'はらぺこ', 'どきどき', 'わくわく'].some((w) => x.includes(w))) odd.add(x);
+      }
+    }
+  }
+  check(many === 0, 'ふつうのタップで、型にはめて作った言葉は1回に1つまで');
+  check(odd.size === 0, 'ふつうのタップで、「港はかせ」「港とフェリー」のような合わない形は出ない', [...odd].slice(0, 4).join(' / '));
+}
+{
   // 遠い言葉とぶつけるのは、頼まれたときだけ
   const farOf = (name, out) => out.filter((x) => x.includes(name) && [...CONCEPTS.values()].some((c) => c.name !== name && len(c.name) >= 2
     && x.replace(name, '').includes(c.name) && c.domain !== CONCEPTS.get(name).domain && !linked(name, c.name))).length;
@@ -144,5 +164,10 @@ console.log('■ AIの答えを整える');
     '同じ言葉を2回つなげただけの名前は、はじく');
 }
 
+{
+  // テーマがあるときのスワイプは、テーマを「リクエスト」として頼む（「ジャンル」の欄に入れない）
+  const ask = PROMPTS.themed({ theme: '文化祭の出し物', mood: '前へ進む・冒険・外の世界', avoid: ['演劇'], n: 3 }).at(-1).content;
+  check(ask.startsWith('リクエスト: 文化祭の出し物\n気分: 前へ進む') && !ask.includes('ジャンル') && ask.endsWith('3つ'), 'テーマを置いたあとのスワイプは、テーマを主役にして頼む');
+}
 if (problems.length) { console.log(`\n直すところ ${problems.length}件`); process.exit(1); }
 console.log('\n問題なし');

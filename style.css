@@ -192,6 +192,18 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 .theme-chip b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .theme-chip i { font-style: normal; font-size: 16px; line-height: 1; opacity: .8; flex: none; }
 
+/* 何もない画面で、考えたいことがある人の入口 */
+.theme-start {
+  position: fixed; z-index: 4; left: 50%; top: calc(46% + 76px); transform: translateX(-50%);
+  height: 38px; padding: 0 16px 0 13px; border-radius: 999px; white-space: nowrap; max-width: 94vw;
+  background: var(--card); color: var(--ink); border: 2px dashed var(--ink-soft);
+  font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 7px;
+  transition: translate .1s, border-color .15s;
+}
+.theme-start[hidden] { display: none; }
+.theme-start:hover { border-color: var(--ink); }
+.theme-start:active { translate: 0 2px; }
+
 /* 長押しの手ごたえ */
 #press {
   position: fixed; z-index: 6; left: 0; top: 0; width: 92px; height: 92px; margin: -46px 0 0 -46px;

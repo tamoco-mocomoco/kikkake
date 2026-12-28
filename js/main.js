@@ -1,7 +1,7 @@
 // キッカケ: なぞる・タップ・囲む・つなぐ・長押し で連想を育てるキャンバス
-import { Brain, MODELS, modelByKey } from './brain.js?v=10';
-import { qrSvg } from './qr.js?v=10';
-import { moodFromStroke, pickDomain, relationText, themeReadable } from './seeds.js?v=10';
+import { Brain, MODELS, modelByKey } from './brain.js?v=11';
+import { qrSvg } from './qr.js?v=11';
+import { moodFromStroke, pickDomain, relationText, themeReadable } from './seeds.js?v=11';
 
 const $ = (s) => document.querySelector(s);
 const stage = $('#stage');
@@ -71,20 +71,38 @@ function fitView() {
   saveSoon();
 }
 
-/** 新しく生まれたノードが画面外なら、そっと視界に入れる */
+/**
+ * 新しく生まれたノードが、画面の外や上下のボタンの下に隠れるなら、そっと視界に入れる。
+ * 丸だけでなく、その下に出る名前の幅も入れて考える。動かした量を返す。
+ */
 function ensureVisible(ids) {
-  const pts = ids.map(byId).filter(Boolean).map(toScreen);
-  if (!pts.length) return;
-  const pad = 70 * view.s;
-  const x0 = Math.min(...pts.map((p) => p.x)) - pad, x1 = Math.max(...pts.map((p) => p.x)) + pad;
-  const y0 = Math.min(...pts.map((p) => p.y)) - pad, y1 = Math.max(...pts.map((p) => p.y)) + pad + 20;
-  const W = innerWidth, H = innerHeight, top = 60, bottom = 170;
+  const ns = ids.map(byId).filter(Boolean);
+  if (!ns.length) return { dx: 0, dy: 0 };
+  const boxes = ns.map((n) => {
+    const p = toScreen(n), r = (SIZE[n.kind] || 76) / 2;
+    const half = Math.max(r + 14, n.pending ? 70 : Math.min([...n.name].length * 13 + 24, 200) / 2) * view.s; // 名前は1文字13pxほど
+    return { x0: p.x - half, x1: p.x + half, y0: p.y - (r + 12) * view.s, y1: p.y + (r + (n.desc ? 80 : 34)) * view.s }; // 下には名前（と説明）が出る
+  });
+  const x0 = Math.min(...boxes.map((b) => b.x0)), x1 = Math.max(...boxes.map((b) => b.x1));
+  const y0 = Math.min(...boxes.map((b) => b.y0)), y1 = Math.max(...boxes.map((b) => b.y1));
+  // 上はロゴとテーマの帯、下はボタンと手引きの文をよける
+  const W = innerWidth;
+  const top = Math.max($('#top').getBoundingClientRect().bottom, state.theme ? $('#theme').getBoundingClientRect().bottom : 0) + 6;
+  const bottom = $('#dock').getBoundingClientRect().top - 44;
   let dx = 0, dy = 0;
-  if (x0 < 0) dx = -x0; else if (x1 > W) dx = W - x1;
-  if (y0 < top) dy = top - y0; else if (y1 > H - bottom) dy = H - bottom - y1;
-  if (!dx && !dy) return;
+  // 画面より広いときは、片側に寄せずにまんなかへ
+  if (x1 - x0 > W) dx = (W - x0 - x1) / 2; else if (x0 < 0) dx = -x0; else if (x1 > W) dx = W - x1;
+  if (y1 - y0 > bottom - top) dy = (top + bottom - y0 - y1) / 2; else if (y0 < top) dy = top - y0; else if (y1 > bottom) dy = bottom - y1;
+  if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return { dx: 0, dy: 0 };
   view.tx += dx; view.ty += dy;
   applyView(true);
+  saveSoon();
+  return { dx, dy };
+}
+
+/** 名前が入ったあとで、もう一度おさまりを見る（なぞっている最中・指を置いている最中は動かさない） */
+function revealNamed(ids) {
+  if (!gesture && pointers.size === 0 && !menu) ensureVisible(ids);
 }
 
 // ---------- geometry ----------
@@ -336,6 +354,7 @@ function updateChrome() {
   $('#hint').textContent = hint;
   $('#theme').hidden = !state.theme;
   $('#theme-text').textContent = state.theme;
+  $('#theme-start').hidden = state.nodes.length > 0 || !!state.theme || !!menu; // 何もない画面にだけ出す
 }
 
 // ---------- persistence / history ----------
@@ -436,7 +455,8 @@ function settle(ids) {
   save();
 }
 
-function spawn(worldPts, mood, chipAt) {
+/** reveal: 出た言葉がボタンの下や画面のはしに隠れるとき、画面をそっと動かす（スマホからの操作では、大きな画面は動かさない） */
+function spawn(worldPts, mood, chipAt, reveal = true) {
   pushHistory();
   const ids = worldPts.map((p) => {
     const q = freeSpot(p);
@@ -445,10 +465,11 @@ function spawn(worldPts, mood, chipAt) {
     return n.id;
   });
   render();
-  showMood(mood, chipAt);
+  const moved = reveal ? ensureVisible(ids) : { dx: 0, dy: 0 };
+  showMood(mood, { x: chipAt.x + moved.dx, y: chipAt.y + moved.dy });
   brain.spawn({ mood: mood.words, domain: pickDomain(mood), domains: mood.domains, avoid: names(), n: ids.length, theme: state.theme }, filler(ids))
     .catch((e) => console.warn(e))
-    .finally(() => settle(ids));
+    .finally(() => { settle(ids); if (reveal) revealNamed(ids); });
 }
 
 /** ノードのまわりの空いている側に、生成中の子を n 個置く */
@@ -474,7 +495,7 @@ function grow(node, n, run) {
   ensureVisible(ids);
   run(filler(ids))
     .catch((e) => console.warn(e))
-    .finally(() => { busy.delete(node.id); settle(ids); });
+    .finally(() => { busy.delete(node.id); settle(ids); revealNamed(ids); });
 }
 
 /** 親をさかのぼった言葉（指示のノードは飛ばす） */
@@ -824,7 +845,7 @@ function finishGesture(g) {
     if (local) clearTrail();
     if (local && performance.now() - a.t > 700) return; // 長押しはメニューが受け持つ
     if (g.node) deepen(g.node);
-    else spawn([toW(a)], moodFromStroke({ kind: 'tap' }), here(a));
+    else spawn([toW(a)], moodFromStroke({ kind: 'tap' }), here(a), local);
     return;
   }
 
@@ -850,7 +871,7 @@ function finishGesture(g) {
     const r = Math.max(60, (len / v.s) / (2 * Math.PI) * 0.55);
     const a0 = Math.random() * Math.PI * 2;
     const pts = [0, 1, 2].map((i) => ({ x: cx + Math.cos(a0 + i * 2.094) * r, y: cy + Math.sin(a0 + i * 2.094) * r }));
-    return spawn(pts, moodFromStroke({ kind: 'circle' }), toScreen({ x: cx, y: cy }));
+    return spawn(pts, moodFromStroke({ kind: 'circle' }), toScreen({ x: cx, y: cy }), local);
   }
 
   const hits = nodesAlong(wpts);
@@ -860,7 +881,7 @@ function finishGesture(g) {
   const n = len < 150 ? 2 : len > 560 ? 4 : 3;
   const fr = n === 2 ? [0.2, 0.85] : n === 3 ? [0.14, 0.52, 0.9] : [0.1, 0.37, 0.64, 0.92];
   const mood = moodFromStroke({ kind: 'swipe', dx: b.x - a.x, dy: b.y - a.y, len, dur });
-  spawn(fr.map((f) => pointAlong(wpts, f)), mood, here(b));
+  spawn(fr.map((f) => pointAlong(wpts, f)), mood, here(b), local);
 }
 
 stage.addEventListener('wheel', (e) => {
@@ -884,14 +905,15 @@ const menuEl = $('#menu');
 const menuBox = menuEl.querySelector('.menu');
 let menu = null; // { id: 対象ノード（何もない所なら null）, wp: 押した場所, openedAt }
 
-function openMenu(node, sp) {
+/** viaButton: 「ひとこと書いて始める」のボタンから開いた（長押しを覚えたことにはしない。すぐ書けるよう入力欄に移る） */
+function openMenu(node, sp, viaButton = false) {
   if (menu || (node && busy.has(node.id))) return;
-  flags.pressed = true;
+  if (!viaButton) flags.pressed = true;
   const near = node ? around(node, node.id) : around(toWorld(sp));
   const isNote = node?.kind === 'note';
   const fusion = !!node && state.groups.some((g) => g.child === node.id);
   menu = { id: node?.id || null, wp: toWorld(sp), openedAt: performance.now() };
-  $('#menu-title').textContent = node ? `${node.emoji} ${node.name}` : 'ここに出す';
+  $('#menu-title').textContent = node ? `${node.emoji} ${node.name}` : viaButton ? '考えたいこと' : 'ここに出す';
   const nearEl = $('#menu-near');
   nearEl.hidden = isNote || (!node && !near.length);
   nearEl.textContent = near.length ? `まわり：${near.map((n) => `${n.emoji}${n.name}`).join('・')}` : 'まわりに言葉がありません';
@@ -900,10 +922,10 @@ function openMenu(node, sp) {
   $('#menu-remake').hidden = !node || isNote;
   $('#menu-remake').querySelector('b').textContent = fusion ? '別のアイデアに作り直す' : near.length ? 'まわりに合わせて作り直す' : '別の言葉に作り直す';
   $('#menu-here').hidden = !!node || !near.length;
-  $('#menu-form-label').textContent = node ? 'ひとこと指示して深める' : 'ひとこと書いて、ここに出す';
+  $('#menu-form-label').textContent = node ? 'ひとこと指示して深める' : viaButton ? 'ひとこと書くと、その話題の言葉が出ます' : 'ひとこと書いて、ここに出す';
   const input = $('#menu-text');
   input.value = '';
-  input.placeholder = !node ? '例: 冬にひとりで楽しめること' : isNote ? '例: 室内でできるもの' : '例: もっと安く / 子どもと行くなら';
+  input.placeholder = viaButton ? '例: 文化祭の出し物 / 週末の過ごし方' : !node ? '例: 冬にひとりで楽しめること' : isNote ? '例: 室内でできるもの' : '例: もっと安く / 子どもと行くなら';
   $('#menu-note').textContent = (node ? '' : '書いたことはテーマになり、なぞったときもその話題から出ます。')
     + ((padClient ? padClient.mode : brain.mode) !== 'seed' ? '' : 'AIなしのときは、文の中の言葉やジャンルを手がかりにします。');
   for (const n of near) nodeEls.get(n.id)?.classList.add('near');
@@ -916,7 +938,8 @@ function openMenu(node, sp) {
   const w = menuBox.offsetWidth, h = menuBox.offsetHeight;
   menuBox.style.left = `${clamp(p.x - w / 2, 8, innerWidth - w - 8)}px`;
   menuBox.style.top = `${p.y + gap + h < innerHeight - 12 ? p.y + gap : Math.max(60, p.y - gap - h)}px`;
-  if (!coarse) input.focus({ preventScroll: true });
+  if (viaButton && coarse) menuBox.classList.add('typing'); // スマホではキーボードに隠れない位置で開く
+  if (!coarse || viaButton) input.focus({ preventScroll: true });
   updateChrome();
   saveSoon();
 }
@@ -927,6 +950,7 @@ function closeMenu() {
   menu = null;
   $('#menu-text').blur();
   menuEl.hidden = true;
+  updateChrome();
 }
 
 menuEl.addEventListener('pointerdown', (e) => { if (e.target === menuEl && performance.now() - menu.openedAt > 300) closeMenu(); });
@@ -944,6 +968,8 @@ $('#menu-form').addEventListener('submit', (e) => {
   if (padClient) sendAct({ type: 'guide', node: n ? n.id : null, wp: m.wp, text });
   else if (n) guideNode(n, text); else guideAt(m.wp, text);
 });
+// 何もない画面のボタン: まんなかに、テーマを書く欄を開く（何もない所を長押ししたときと同じ欄）
+$('#theme-start').addEventListener('click', () => openMenu(null, { x: innerWidth / 2, y: innerHeight * 0.46 }, true));
 $('#theme').addEventListener('click', () => {
   if (padClient) return sendAct({ type: 'themeOff' });
   clearTheme();

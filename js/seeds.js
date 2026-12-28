@@ -7,7 +7,7 @@
 //   具体化     … だれと・いつ・どこで・何にする、を足していく（家族と / 物語にする）
 // 長押しのメニュー（ひとこと指示・まわりと混ぜる・作り直す）は、文章や近くの言葉を手がかりに選ぶ。
 // 最近出した言葉と切り口は覚えておき、まだ出していないものを優先する。
-import { CONCEPTS, DOMAINS, WORDS } from './lexicon.js?v=10';
+import { CONCEPTS, DOMAINS, WORDS } from './lexicon.js?v=11';
 
 export { DOMAINS };
 
@@ -95,49 +95,62 @@ export function pickDomain(mood) {
 // ---------- ずらし: 見方を変える切り口 ----------
 // [グループ, 絵文字, つくり方, 使える種類（省略＝どんな言葉にも使える）]
 const TWISTS = [
-  ['time', '🕰️', (x) => `100年後の${x}`], ['time', '🦕', (x) => `大昔の${x}`], ['time', '🌙', (x) => `真夜中の${x}`],
-  ['time', '🌅', (x) => `夜明けの${x}`], ['time', '🧒', (x) => `子どものころの${x}`, 'tpahe'], ['time', '☔', (x) => `雨の日の${x}`, 'tpah'],
-  ['time', '🎌', (x) => `年に一度の${x}`, 'tpaf'], ['time', '⏱️', (x) => `5分だけの${x}`, 'ape'],
+  ['time', '🌙', (x) => `真夜中の${x}`], ['time', '🌅', (x) => `夜明けの${x}`], ['time', '🧒', (x) => `子どものころの${x}`, 'tpahe'],
+  ['time', '☔', (x) => `雨の日の${x}`, 'tpah'], ['time', '🎌', (x) => `年に一度の${x}`, 'tpaf'], ['time', '⏱️', (x) => `5分だけの${x}`, 'ape'],
+  ['time', '🗓️', (x) => `週末の${x}`, 'tpa'],
 
-  ['scale', '🔬', (x) => `世界一小さな${x}`, 'tphe'], ['scale', '🏔️', (x) => `巨大な${x}`, 'tphe'], ['scale', '👝', (x) => `ポケットに入る${x}`, 'tphe'],
-  ['scale', '🏙️', (x) => `街じゅうが${x}`, 'tahef'], ['scale', '🌍', (x) => `世界の${x}`], ['scale', '🏠', (x) => `わが家の${x}`, 'tpae'],
+  ['scale', '🏔️', (x) => `巨大な${x}`, 'tphe'], ['scale', '🏙️', (x) => `街じゅうが${x}`, 'ae'], ['scale', '🌍', (x) => `世界の${x}`],
+  ['scale', '🏠', (x) => `わが家の${x}`, 'tpae'], ['scale', '🪴', (x) => `${x}のある暮らし`, 't'],
 
+  // flip: ふだんとちがう見方。「意外な」「逆に」と頼まれたときだけ使う
   ['flip', '🚫', (x) => `${x}のない世界`], ['flip', '🙃', (x) => `さかさまの${x}`, 'tpe'], ['flip', '🙅', (x) => `${x}が苦手な人`, 'tpahe'],
-  ['flip', '🫥', (x) => `見えない${x}`, 'tph'], ['flip', '💬', (x) => `しゃべる${x}`, 'tph'], ['flip', '🪽', (x) => `空飛ぶ${x}`, 'tph'],
-  ['flip', '❌', (x) => `${x}禁止の日`, 'tahe'], ['flip', '🤫', (x) => `ひみつの${x}`],
+  ['flip', '🫥', (x) => `見えない${x}`, 'tph'], ['flip', '💬', (x) => `しゃべる${x}`, 'th'], ['flip', '🪽', (x) => `空飛ぶ${x}`, 'tph'],
+  ['flip', '❌', (x) => `${x}禁止の日`, 'tahe'], ['flip', '🤫', (x) => `ひみつの${x}`], ['flip', '🕰️', (x) => `100年後の${x}`], ['flip', '🦕', (x) => `大昔の${x}`],
+  ['flip', '🔬', (x) => `世界一小さな${x}`, 'tphe'], ['flip', '👝', (x) => `ポケットに入る${x}`, 'th'], ['flip', '💨', (x) => `${x}が消えたら？`],
 
-  ['sense', '👂', (x) => `${x}の音`], ['sense', '👃', (x) => `${x}の匂い`, 'tpahe'], ['sense', '✋', (x) => `${x}の手ざわり`, 'tph'],
-  ['sense', '🎨', (x) => `${x}の色`], ['sense', '👅', (x) => `${x}の味`, 'te'], ['sense', '🌡️', (x) => `${x}の温度`],
+  ['sense', '👂', (x) => `${x}の音`, 'tpae'], ['sense', '👃', (x) => `${x}の匂い`, 'tpahe'], ['sense', '✋', (x) => `${x}の手ざわり`, 'th'],
+  ['sense', '🎨', (x) => `${x}の色`, 'tpe'], ['sense', '👅', (x) => `${x}の味`, 't'], ['sense', '💭', (x) => `${x}の思い出`],
 
-  ['who', '🏅', (x) => `${x}名人`, 'tpa'], ['who', '🎓', (x) => `${x}はかせ`, 'tpahe'], ['who', '🌱', (x) => `はじめての${x}`],
-  ['who', '🎒', (x) => `ひとりきりの${x}`, 'tpae'], ['who', '👯', (x) => `${x}好きの集まり`, 'tpahe'], ['who', '🧓', (x) => `おじいちゃんの${x}`, 'tpae'],
-  ['who', '👶', (x) => `赤ちゃんと${x}`, 'tpahe'],
+  ['who', '🏅', (x) => `${x}名人`, 'ta'], ['who', '🎓', (x) => `${x}はかせ`, 'tahe'], ['who', '🌱', (x) => `はじめての${x}`],
+  ['who', '🎒', (x) => `ひとりきりの${x}`, 'tpae'], ['who', '👯', (x) => `${x}好きの集まり`, 'tah'], ['who', '🧓', (x) => `おじいちゃんの${x}`, 'tpa'],
+  ['who', '👶', (x) => `赤ちゃんと${x}`, 'pa'],
 
-  ['do', '🎁', (x) => `${x}を贈る`, 'taef'], ['do', '🧺', (x) => `${x}を集める`], ['do', '🧑‍🏫', (x) => `${x}を教える`, 'taf'],
+  ['do', '🎁', (x) => `${x}を贈る`, 'tf'], ['do', '🧺', (x) => `${x}を集める`, 'th'], ['do', '🧑‍🏫', (x) => `${x}を教える`, 'taf'],
   ['do', '📓', (x) => `${x}を記録する`], ['do', '🔧', (x) => `${x}を直す`, 'tp'], ['do', '🪴', (x) => `${x}を育てる`, 'thf'],
-  ['do', '🧭', (x) => `${x}をめぐる旅`], ['do', '🔢', (x) => `${x}を数える`, 'tphe'], ['do', '🛡️', (x) => `${x}を守る`, 'tphef'],
-  ['do', '🔍', (x) => `${x}をさがす`], ['do', '🎭', (x) => `${x}になりきる`, 'th'], ['do', '📣', (x) => `${x}を広める`, 'taf'],
+  ['do', '🧭', (x) => `${x}をめぐる旅`], ['do', '🔢', (x) => `${x}を数える`, 'th'], ['do', '🛡️', (x) => `${x}を守る`, 'phf'],
+  ['do', '🔍', (x) => `${x}をさがす`, 'tphf'], ['do', '🎭', (x) => `${x}になりきる`, 'th'], ['do', '📣', (x) => `${x}を広める`, 'taf'],
+  ['do', '😊', (x) => `${x}の楽しみ方`], ['do', '🔰', (x) => `${x}のはじめ方`, 'ta'], ['do', '☝️', (x) => `${x}の選び方`, 'tp'],
+  ['do', '💡', (x) => `${x}のコツ`, 'a'], ['do', '👣', (x) => `${x}めぐり`, 'tp'],
 
   ['form', '📚', (x) => `${x}図鑑`], ['form', '🗺️', (x) => `${x}の地図`], ['form', '🎵', (x) => `${x}の歌`], ['form', '🎮', (x) => `${x}ゲーム`],
   ['form', '📰', (x) => `${x}新聞`], ['form', '🏛️', (x) => `${x}の博物館`], ['form', '📅', (x) => `${x}カレンダー`], ['form', '🏫', (x) => `${x}の学校`],
   ['form', '🎌', (x) => `${x}の日`, 'tpahf'], ['form', '🔮', (x) => `${x}占い`, 'tphf'], ['form', '❓', (x) => `${x}クイズ`], ['form', '📖', (x) => `${x}の絵本`],
-  ['form', '📔', (x) => `${x}日記`], ['form', '🏆', (x) => `${x}選手権`], ['form', '🏪', (x) => `${x}専門店`, 'thf'],
+  ['form', '📔', (x) => `${x}日記`], ['form', '🏆', (x) => `${x}選手権`], ['form', '🏪', (x) => `${x}専門店`, 'thf'], ['form', '📷', (x) => `${x}の写真`, 'tph'],
 
-  ['ask', '💗', (x) => `なぜ${x}が好き？`], ['ask', '🥚', (x) => `${x}のはじまり`], ['ask', '🔐', (x) => `${x}のひみつ`], ['ask', '💨', (x) => `${x}が消えたら？`],
-  ['ask', '🌟', (x) => `理想の${x}`], ['ask', '🎭', (x) => `${x}の裏がわ`], ['ask', '➡️', (x) => `${x}のつぎ`], ['ask', '🥇', (x) => `最高の${x}とは？`],
+  ['ask', '💗', (x) => `なぜ${x}が好き？`], ['ask', '🥚', (x) => `${x}のはじまり`], ['ask', '🔐', (x) => `${x}のひみつ`],
+  ['ask', '🌟', (x) => `理想の${x}`], ['ask', '🎭', (x) => `${x}の裏がわ`], ['ask', '👍', (x) => `おすすめの${x}`], ['ask', '🥇', (x) => `最高の${x}とは？`],
   ['ask', '🤔', (x) => `${x}って何だろう`],
 ].map(([group, emoji, make, kinds], i) => ({ id: `t${i}`, group, emoji, make, kinds }));
 
 // ---------- かけあわせ: 2つの言葉をひとつの名前にする形。[もとの言葉の種類][足す言葉の種類] ----------
 const LEAP_DEFAULT = {
-  p: [(x, y) => `${y}の${x}`, (x, y) => `${y}で出会う${x}`],
+  p: [(x, y) => `${y}の${x}`],
   h: [(x, y) => `${y}と${x}`, (x, y) => `${y}のための${x}`, (x, y) => `${y}がつくる${x}`],
   e: [(x, y) => `${y}の${x}`, (x, y) => `${y}だけの${x}`],
-  t: [(x, y) => `${y}みたいな${x}`, (x, y) => `${x}と${y}`, (x, y) => `${y}つきの${x}`],
+  t: [(x, y) => `${x}と${y}`],
   a: [(x, y) => `${x}と${y}`, (x, y) => `${y}のあとの${x}`],
-  f: [(x, y) => `${y}の${x}`, (x, y) => `${y}をくれる${x}`],
+  f: [(x, y) => `${y}の${x}`],
 };
+// 遠い言葉とぶつけるとき（「意外な」と頼まれたとき）のモノの足し方
+const LEAP_FAR_T = [(x, y) => `${y}みたいな${x}`, (x, y) => `${y}つきの${x}`, (x, y) => `${x}と${y}`];
 const LEAPS = {
+  t: { // もとが「モノ」
+    p: [(x, y) => `${y}の${x}`, (x, y) => `${y}で見つけた${x}`],
+  },
+  p: { // もとが「場所」。「港とフェリー」ではなく「フェリーのある港」のように、その場所の姿にする
+    p: [(x, y) => `${y}のそばの${x}`], h: [(x, y) => `${y}のいる${x}`, (x, y) => `${y}と行く${x}`], e: [(x, y) => `${y}の${x}`],
+    t: [(x, y) => `${y}のある${x}`], a: [(x, y) => `${y}のできる${x}`, (x, y) => `${x}で${y}`], f: [(x, y) => `${y}を感じる${x}`],
+  },
   a: { // もとが「すること」
     p: [(x, y) => `${y}で${x}`], h: [(x, y) => `${y}と${x}`, (x, y) => `${y}に教わる${x}`], e: [(x, y) => `${y}に${x}`],
     t: [(x, y) => `${x}と${y}`, (x, y) => `${y}を持って${x}`], a: [(x, y) => `${y}しながら${x}`, (x, y) => `${y}のあとに${x}`], f: [(x, y) => `${y}の${x}`],
@@ -195,9 +208,14 @@ function analyze(name) {
   return { type: 'free' };
 }
 
+// 気持ちや声をそのまま書いた言葉。「おすすめのごめんね」のようになるので、切り口をかぶせたり、ほかの言葉に足したりしない
+const SPOKEN = new Set(['ねむい', 'てれくさい', 'まよう', 'ありがとう', 'ごめんね', 'はらぺこ', 'どきどき', 'わくわく']);
+
 /** 文や動詞っぽい言葉には切り口をかぶせない（「とろけるの地図」のようになるため） */
 function twistable(name, kind) {
   if (len(name) > 7) return false;
+  if (/[をにがで].*[るうくすつむぐぶ]$/.test(name)) return false; // 「耳をすます」のような、すること（文の形）
+  if (SPOKEN.has(name)) return false; // 「ねむい」「ありがとう」のような、名前になっていない言い方
   if (kind !== '?') return true;
   return !/[のをがにでへ]/.test(name.slice(1, -1)) && !/[るうくすつむぐぶい？]$/.test(name);
 }
@@ -330,9 +348,17 @@ export function seedDeepen(name, n, avoid = [], lineage = [], { far = false } = 
       }
       return false;
     },
+    close() { // じかのつながりを使い切ったら、はっきり近い見出し語
+      if (!word) return false;
+      for (const nm of neighbors(word.name, taken, 2)) {
+        if (add(WORDS.get(nm).emoji, nm)) { touch(`w:${nm}`); return true; }
+      }
+      return false;
+    },
     twist() {
       if (!subject || !twistable(subject, kind)) return false;
-      const ok = TWISTS.filter((t) => !usedGroups.has(t.group) && (!t.kinds || t.kinds.includes(kind)));
+      // 「さかさまの〜」「〜のない世界」のような逆さの見方は、「意外な」「逆に」と頼まれたときだけ
+      const ok = TWISTS.filter((t) => !usedGroups.has(t.group) && (far ? t.group === 'flip' : t.group !== 'flip') && (!t.kinds || t.kinds.includes(kind)));
       for (const t of freshFirst(ok, (x) => x.id)) {
         // 「歌の歌」「日記日記」のように同じ言葉が重なる切り口は使わない
         const affix = t.make('').replace(/[のをがにで]/g, '');
@@ -347,9 +373,9 @@ export function seedDeepen(name, n, avoid = [], lineage = [], { far = false } = 
       const home = CONCEPTS.get(subject)?.domain;
       const cands = far
         ? freshFirst([...CONCEPTS.values()].filter((c) => c.domain !== home && len(c.name) <= 6 && !taken.has(norm(c.name))), (c) => `w:${c.name}`)
-        : neighbors(word?.name || subject, taken, 2).map((x) => CONCEPTS.get(x)).filter((c) => len(c.name) <= 6 && !subject.includes(c.name) && !c.name.includes(subject));
+        : neighbors(word?.name || subject, taken, 2).map((x) => CONCEPTS.get(x)).filter((c) => len(c.name) <= 6 && !subject.includes(c.name) && !c.name.includes(subject) && !SPOKEN.has(c.name));
       for (const y of cands.slice(0, 12)) {
-        const table = (LEAPS[kind] || LEAP_DEFAULT)[y.kind] || LEAP_DEFAULT[y.kind];
+        const table = far && y.kind === 't' && kind !== 'p' ? LEAP_FAR_T : (LEAPS[kind] || LEAP_DEFAULT)[y.kind] || LEAP_DEFAULT[y.kind];
         if (add(y.emoji, pick(table)(subject, y.name))) { touch(`w:${y.name}`); return true; }
       }
       return false;
@@ -371,11 +397,10 @@ export function seedDeepen(name, n, avoid = [], lineage = [], { far = false } = 
   let plan;
   if (info.type === 'word') {
     const open = [...info.word.links].filter((x) => !taken.has(norm(x))).length;
-    const wild = far ? 'leap' : Math.random() < 0.6 ? 'twist' : 'leap';
-    if (far) plan = ['leap', 'near', 'leap']; // 「意外な」と頼まれたとき: 遠い言葉とぶつけたものを先に
-    else if (open >= 2) plan = Math.random() < 0.7 ? ['near', 'near', wild] : ['near', 'twist', 'leap'];
-    else if (open === 1) plan = ['near', 'twist', 'leap'];
-    else plan = ['twist', 'leap', ['make']];
+    const wild = Math.random() < 0.6 ? 'twist' : 'leap';
+    if (far) plan = ['leap', 'near', wild]; // 「意外な」と頼まれたとき: 遠い言葉とぶつけたものを先に
+    // ふつうのタップ: 辞書のつながりを多めに。型にはめて作る言葉（ずらし・かけあわせ）は1回に1つまで
+    else plan = open >= 1 ? ['near', 'near', wild] : ['close', 'close', wild];
   } else if (info.type === 'composed') {
     plan = [['make'], [...SCENE, ...STYLE], 'near'];
   } else if (info.type === 'chip') {
@@ -386,7 +411,7 @@ export function seedDeepen(name, n, avoid = [], lineage = [], { far = false } = 
   }
 
   const run = (step) => (Array.isArray(step) ? gens.chip(step) : gens[step]());
-  const backups = ['near', 'twist', 'leap', ALL];
+  const backups = ['near', 'close', 'twist', 'leap', ALL];
   for (let i = 0; out.length < n && i < n * 2; i++) {
     const step = plan[i % plan.length];
     if (run(step)) continue;
