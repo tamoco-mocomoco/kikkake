@@ -73,7 +73,9 @@ function parseItem(line) {
   let emoji = null;
   if (m) { emoji = m[0]; raw = raw.replace(new RegExp(EMOJI_RE.source, 'gu'), ' ').replace(/[\uFE0F\u200D]/g, ''); }
   const [namePart, descPart] = raw.split(/[｜|]/);
-  const name = cleanName(namePart || '', 14);
+  // 長すぎる名前は、途中で切らずに見送る（切ると「カボチャとシナモンのチーズケ」のように、言葉がこわれる）
+  const name = cleanName(namePart || '', 99);
+  if (name.length > 16) return null;
   if (!looksJapanese(name) || /^(絵文字|名前|出力|例|ルール|お題|ジャンル|はい|以下)/.test(name)) return null;
   if (!emoji && name.length > 12) return null; // 前置きの文章っぽい
   if (doubled(name)) return null;
@@ -91,7 +93,7 @@ const RULES = `ルール:
 const chat = (...turns) => turns.map((content, i) => ({ role: i % 2 ? 'assistant' : 'user', content }));
 
 // お手本に出した言葉は、そのまま返ってきても採用しない
-const SHOT_WORDS = ['風鈴', 'スイカ割り', '花火大会', 'ランドセル', '放課後の教室', '弾き語りライブ', '夜のプレイリスト', 'ピアノの練習', 'スパイスカレー作り', 'キャンプのカレー', 'カレー屋めぐり',
+const SHOT_WORDS = ['風鈴', 'スイカ割り', '花火大会', 'ランドセル', '放課後の教室', '弾き語りライブ', '夜のプレイリスト', 'ピアノの練習', 'スパイスカレー作り', 'キャンプのカレー', 'カレー屋めぐり', 'カレーの屋台', '激辛カレー選手権', 'カレー食べくらべ',
   'ジグソーパズル', 'クッキー作り', '映画マラソン', '天体観測', 'ピアノ教室', '写真さんぽ', '近所の銭湯めぐり', '無料の足湯', 'おうちで入浴剤', '思い出スライド上映', '昔ながらの駄菓子屋'];
 
 export const PROMPTS = {
@@ -130,17 +132,19 @@ ${tail(3, 'あそび心')}`,
     );
   },
 
-  deepen: ({ name, lineage, avoid, n }) => chat(
-    `言葉をもっと具体的にするゲームです。言われたものの、具体的な種類・場面・楽しみ方を答えてください。
+  // タップ。テーマがあるときは「考えていること」として添える。
+  // 添えないと、小さなAIは言葉だけを見て答える（「還暦祝い」で「花束」→ お悔やみの供花、「カフェの新メニュー」で「マロンラテ」→ 冬のカフェ巡り）
+  deepen: ({ name, lineage, avoid, n, theme = '' }) => {
+    const ask = `「${name}」を具体的に${n}つ${lineage.length ? `\n（${lineage.join(' → ')} → ${name} という流れ）` : ''}${avoid.length ? `\n使わない言葉: ${avoid.join('、')}` : ''}`;
+    const head = `言葉をもっと具体的にするゲームです。言われたものの、具体的な種類・場面・楽しみ方を答えてください。${theme ? '「考えていること」があるときは、それに役立つものにしてください。' : ''}
 
 ${RULES}
 
-「音楽」を具体的に3つ`,
-    '🎸 弾き語りライブ\n🎧 夜のプレイリスト\n🎹 ピアノの練習',
-    '「カレー」を具体的に3つ',
-    '🍛 スパイスカレー作り\n🏕️ キャンプのカレー\n🥄 カレー屋めぐり',
-    `「${name}」を具体的に${n}つ${lineage.length ? `\n（${lineage.join(' → ')} → ${name} という流れ）` : ''}${avoid.length ? `\n使わない言葉: ${avoid.join('、')}` : ''}`,
-  ),
+「音楽」を具体的に3つ`;
+    const shots = ['🎸 弾き語りライブ\n🎧 夜のプレイリスト\n🎹 ピアノの練習', '「カレー」を具体的に3つ', '🍛 スパイスカレー作り\n🏕️ キャンプのカレー\n🥄 カレー屋めぐり'];
+    if (!theme) return chat(head, ...shots, ask);
+    return chat(head, ...shots, '考えていること: 文化祭の出し物\n「カレー」を具体的に3つ', '🍛 カレーの屋台\n🌶️ 激辛カレー選手権\n🥄 カレー食べくらべ', `考えていること: ${theme}\n${ask}`);
+  },
 
   // 長押しのひとこと指示。focus: 指示をつけた言葉 / around: 近くにある言葉
   guide: ({ text, focus, around, avoid, n }) => chat(
@@ -598,7 +602,7 @@ export class Brain {
   /** タップ → n個の深掘り */
   deepen({ name, lineage, avoid, n, theme = '', asks = [] }, onItem) {
     const fill = (got) => {
-      const rest = seedDeepen(name, n - got.length, [...avoid, ...got.map((g) => g.name)], lineage);
+      const rest = seedDeepen(name, n - got.length, [...avoid, ...got.map((g) => g.name)], lineage, { theme });
       rest.forEach(onItem);
     };
     if (this.mode === 'remote') return this._askItems('deepen', { name, lineage, theme, asks, avoid: avoid.slice(-40) }, n, [...avoid, name], onItem).then(fill);
@@ -606,7 +610,7 @@ export class Brain {
     return this._enqueue(async () => {
       let got = [];
       try {
-        got = await this._items(PROMPTS.deepen({ name, lineage, avoid: avoid.slice(-12), n }), n, avoid, onItem, 30 * n);
+        got = await this._items(PROMPTS.deepen({ name, lineage: lineage.filter((l) => l !== theme), avoid: avoid.slice(-12), n, theme }), n, theme ? [...avoid, theme] : avoid, onItem, 30 * n);
       } catch (e) { console.warn('[kikkake] deepen fallback', e); }
       fill(got);
     });
@@ -694,8 +698,8 @@ export class Brain {
   }
 
   /** キッカケにする → タイトルと「やりたいこと」 */
-  crystallize({ summary, names, fusions = [], parents = {}, asks = [], theme = '', variant = 0 }) {
-    const fallback = () => seedCrystal({ names, fusions, parents, asks, theme, variant });
+  crystallize({ summary, names, fusions = [], parents = {}, asks = [], theme = '', variant = 0, touched = [] }) {
+    const fallback = () => seedCrystal({ names, fusions, parents, asks, theme, variant, touched });
     if (this.mode === 'remote' && names.length) {
       return this._ask('crystallize', { summary }).then((res) => {
         const title = cleanName(String(res?.title || ''), 26);
@@ -709,7 +713,7 @@ export class Brain {
         const text = await this._chat(PROMPTS.crystallize({ summary }), { maxTokens: 140, temperature: 0.8 });
         const lines = text.split('\n').map((l) => l.replace(/^\s*(タイトル|1行目|2行目|説明|提案)\s*[:：]\s*/, '').trim()).filter(Boolean);
         const title = cleanName(lines[0] || '', 26);
-        let wish = (lines[1] || '').replace(/^[「『"]|[」』"]$/g, '').trim();
+        let wish = unquote((lines[1] || '').trim());
         wish = wishForm(wish);
         if (title && wish.length >= 8) {
           if (wish.length > 140) wish = wish.slice(0, 140);
@@ -722,10 +726,16 @@ export class Brain {
 }
 
 /** 「〜します。」で終わった答えを、頼んだ形の「〜したいです。」に直す（小さなAIは、ときどき言い切りで返す） */
+/** 文の全体を包むかっこだけを外す（「「和洋の誘惑」シリーズで…」の先頭のかっこは、文の一部なので残す） */
+function unquote(text) {
+  const m = text.match(/^[「『"]([^「」『』"]*)[」』"]$/);
+  return m ? m[1].trim() : text;
+}
+
 function wishForm(wish) {
   return /たいです[。！!]?$/.test(wish) ? wish : wish.replace(/ます[。！!]?$/, 'たいです。');
 }
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export { cleanName, parseItem, wishForm }; // 点検用 (tools/check-seeds.mjs)
+export { cleanName, parseItem, wishForm, unquote }; // 点検用 (tools/check-seeds.mjs)
