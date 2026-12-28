@@ -10,7 +10,7 @@
 // スマホをつなぐ: 画面の「スマホをつなぐ」を押すと、同じWi‑Fi向けの窓口（別のポート）を開き、
 //   スマホ ⇄ このサーバー ⇄ パソコンの画面（親） と中継する。スマホの操作は親の画面が実行する。
 //
-// AIなしで起動する:  node mcp/server.mjs --standalone   （たねモード・ブラウザ内AI ＋ スマホ操作）
+// AIなしで起動する:  node mcp/server.mjs --standalone   （AIなし・ブラウザ内AI ＋ スマホ操作）
 //
 // 使い方は README の「自分のAIをつなぐ」「スマホをつなぐ」と skills/play/SKILL.md を参照。
 import http from 'node:http';
@@ -26,7 +26,7 @@ const STANDALONE = process.argv.includes('--standalone'); // MCPクライアン�
 const NO_OPEN = !!process.env.KIKKAKE_NO_OPEN || process.argv.includes('--no-open');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE_PORT = Number(process.env.KIKKAKE_PORT) || 4174;
-const ASK_TIMEOUT_MS = Number(process.env.KIKKAKE_ASK_TIMEOUT_MS) || 20_000; // 画面が答えを待つ長さ。過ぎたら「たね」で埋める（ふだんの答えは2〜7秒）
+const ASK_TIMEOUT_MS = Number(process.env.KIKKAKE_ASK_TIMEOUT_MS) || 20_000; // 画面が答えを待つ長さ。過ぎたら辞書の言葉で埋める（ふだんの答えは2〜7秒）
 const AWAY_MS = Number(process.env.KIKKAKE_AWAY_MS) || 90_000; // AIがこの時間ツールを呼んでいなければ「席を外している」とみなす
 const DEFAULT_WAIT_S = 50;
 const MAX_WAIT_S = 600;
@@ -192,7 +192,7 @@ function settle(a, body) {
 function handleAsk(body, res) {
   const kind = str(body.kind, 20);
   if (!KIND_LABEL[kind]) return sendJson(res, 400, { error: 'unknown kind' });
-  if (!aiPresent()) return sendJson(res, 200, { fallback: 'away' }); // AIが待ち受けていない → すぐ「たね」で埋めてもらう
+  if (!aiPresent()) return sendJson(res, 200, { fallback: 'away' }); // AIが待ち受けていない → すぐ辞書の言葉で埋めてもらう
   const a = { id: ++seq, kind, payload: body, res, delivered: false };
   a.timer = setTimeout(() => settle(a, { fallback: 'timeout' }), ASK_TIMEOUT_MS);
   res.on('close', () => { if (asks.get(a.id) === a) { clearTimeout(a.timer); asks.delete(a.id); } });
@@ -207,7 +207,7 @@ const cleanItem = (it) => ({ emoji: str(it?.emoji, 16).trim(), name: str(it?.nam
 function applyAnswer(ans) {
   const id = Number(ans?.id);
   const a = asks.get(id);
-  if (!a) return `#${ans?.id}: 期限切れか、存在しない id です（画面は「たね」で埋まりました）`;
+  if (!a) return `#${ans?.id}: 期限切れか、存在しない id です（画面は辞書の言葉で埋まりました）`;
   if (a.kind === 'relate') {
     const label = str(ans.label, 40).trim();
     if (!label) return `#${id}: label がありません`;

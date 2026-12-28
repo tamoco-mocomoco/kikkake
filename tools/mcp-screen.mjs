@@ -22,7 +22,7 @@ const port = await findServer();
 const base = `http://127.0.0.1:${port}`;
 console.log(`つながりました: ${base}`);
 const post = (p, body) => fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) }).then((r) => r.json());
-const show = (res) => (res.fallback ? `（AIは答えず、たねに任せた: ${res.fallback}）`
+const show = (res) => (res.fallback ? `（AIは答えず、辞書の言葉に任せた: ${res.fallback}）`
   : res.items ? res.items.map((it) => `${it.emoji}${it.name}${it.desc ? `｜${it.desc}` : ''}`).join(' / ')
   : res.label ? `「${res.label}」` : `${res.title}｜${res.wish}`);
 async function ask(label, body) {

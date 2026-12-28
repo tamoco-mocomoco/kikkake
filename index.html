@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
   <main id="stage" aria-label="キャンバス。なぞると連想が生まれます">
@@ -34,7 +34,7 @@
   <header id="top">
     <h1 class="logo"><span class="logo-mark" aria-hidden="true"></span>キッカケ</h1>
     <div class="top-actions">
-      <button id="ai-chip" class="chip" type="button" aria-label="AIの設定"><span class="chip-dot"></span><span id="ai-chip-text">たねモード</span></button>
+      <button id="ai-chip" class="chip" type="button" aria-label="AIの設定"><span class="chip-dot"></span><span id="ai-chip-text">AIなし</span></button>
       <button id="pad-btn" class="icon-btn" type="button" aria-label="スマホをつなぐ" title="スマホをつなぐ" hidden>
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/></svg>
         <span id="pad-count" class="count" hidden></span>
@@ -130,8 +130,8 @@
   <section id="ai-sheet" class="overlay" hidden>
     <div class="card" role="dialog" aria-modal="true" aria-labelledby="ai-title">
       <button class="close-btn" type="button" data-close aria-label="閉じる">×</button>
-      <h2 id="ai-title">AIの種類</h2>
-      <p class="lead small">AIなしの「たねモード」でもそのまま遊べます。AIを使うと、辞書にない言葉も出てきます。AIは端末の中で動き、ブラウザ内蔵AIならダウンロード不要、それ以外は最初の一度だけモデルをダウンロードします。</p>
+      <h2 id="ai-title">AIあり・なし</h2>
+      <p class="lead small">「AIなし」でもそのまま遊べます（あらかじめ用意した辞書の言葉が出ます）。「AIあり」にすると、辞書にない言葉も出てきます。AIは端末の中で動き、ブラウザ内蔵AIならダウンロード不要、それ以外は最初の一度だけモデルをダウンロードします。</p>
       <div id="ai-warning" class="warning" hidden></div>
       <div id="model-list" class="model-list" role="radiogroup" aria-label="モデル"></div>
       <p id="ai-remote-note" class="lead small" hidden></p>
@@ -139,7 +139,7 @@
       <div id="ai-progress" class="progress" hidden><div class="bar"><i></i></div><span></span></div>
       <div class="intro-actions">
         <button id="ai-load" class="primary" type="button">このAIを読み込む</button>
-        <button id="ai-off" class="ghost" type="button" hidden>AIを使わない（たねモード）</button>
+        <button id="ai-off" class="ghost" type="button" hidden>AIなしに戻す</button>
       </div>
     </div>
   </section>
@@ -184,6 +184,6 @@
     </div>
   </section>
 
-  <script type="module" src="js/main.js?v=7"></script>
+  <script type="module" src="js/main.js?v=8"></script>
 </body>
 </html>

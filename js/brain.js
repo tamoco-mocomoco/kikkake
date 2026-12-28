@@ -2,8 +2,8 @@
 //   remote  : 自分のAI（Claude Code など）。MCPサーバー (mcp/server.mjs) 経由で、つないだAIが考える
 //   builtin : ブラウザ内蔵AI (Chrome などの Prompt API)。ダウンロード不要でいちばん早い
 //   webllm  : WebLLM (WebGPU) でモデルをダウンロードして端末上で実行
-//   seed    : AIなしの「たねモード」（言葉のネットワークをたどる。seeds.js / lexicon.js）
-import { seedSpawn, seedDeepen, seedFuse, seedRelate, seedCrystal, seedGuide, seedAround, seedRemake, emojiFor } from './seeds.js?v=7';
+//   seed    : AIなし（辞書の言葉のネットワークをたどる。seeds.js / lexicon.js）
+import { seedSpawn, seedDeepen, seedFuse, seedRelate, seedCrystal, seedGuide, seedAround, seedRemake, emojiFor } from './seeds.js?v=8';
 
 const WEBLLM_URL = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm';
 const PARALLEL = 10; // モデルのダウンロード並列数（WebLLM標準の4より回線を使い切れる）
@@ -176,7 +176,7 @@ export class Brain {
     this.events = null; // 自分のAI: MCPサーバーからの通知
     this.ai = null; // 自分のAI: { present, listening, client }
     this.onRemoteAdd = () => {}; // AIが自分から言葉を足したとき
-    this.onFallback = () => {}; // AIが答えられず、たねで埋めたとき
+    this.onFallback = () => {}; // AIが答えられず、辞書の言葉で埋めたとき
     this.engine = null; // WebLLM
     this.root = null; // 内蔵AIを起こしたままにしておくセッション
     this.sessions = new Map(); // 内蔵AI: お手本つきセッション（タスクごと）

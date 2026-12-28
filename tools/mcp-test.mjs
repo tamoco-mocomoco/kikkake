@@ -116,13 +116,13 @@ async function main() {
   console.log('■ 待たせすぎない');
   const t0 = Date.now();
   const slow = await post(port, '/api/ask', { kind: 'spawn', mood: ['冒険'], n: 3 });
-  check('AIが答えなければ、時間切れで「たね」に任せる', slow.body.fallback === 'timeout' && Date.now() - t0 >= 1400, JSON.stringify(slow.body));
+  check('AIが答えなければ、時間切れで辞書の言葉に任せる', slow.body.fallback === 'timeout' && Date.now() - t0 >= 1400, JSON.stringify(slow.body));
   const late = await ai.tool('kikkake_next', { wait_seconds: 0 });
   check('時間切れのリクエストは渡さない', !late.text.includes('spawn'), late.text);
   await sleep(1400);
   const t1 = Date.now();
   const away = await post(port, '/api/ask', { kind: 'spawn', mood: ['冒険'], n: 3 });
-  check('AIが席を外していれば、すぐ「たね」に任せる', away.body.fallback === 'away' && Date.now() - t1 < 500, JSON.stringify(away.body));
+  check('AIが席を外していれば、すぐ辞書の言葉に任せる', away.body.fallback === 'away' && Date.now() - t1 < 500, JSON.stringify(away.body));
   // 待ち受けの中断
   const cancelled = ai.tool('kikkake_next', { wait_seconds: 30 });
   await sleep(100);
@@ -222,7 +222,7 @@ async function main() {
   solo.stdin.end(); // 入力が閉じても動きつづける
   await sleep(200);
   check('AIなしで画面を配信しつづける', soloHello?.mcp === false && soloHello.ai.present === false && (await fetch(`${base(port3)}/`)).status === 200, JSON.stringify(soloHello));
-  check('AI向けのリクエストは、すぐ「たね」に任せる', (await post(port3, '/api/ask', { kind: 'spawn', n: 3 })).body.fallback === 'away');
+  check('AI向けのリクエストは、すぐ辞書の言葉に任せる', (await post(port3, '/api/ask', { kind: 'spawn', n: 3 })).body.fallback === 'away');
   solo.kill();
 
   console.log(failed ? `\n${failed}件の問題があります` : '\nすべて通りました');
