@@ -90,15 +90,19 @@ function describeAsk(a) {
   const n = Math.min(Math.max(Number(p.n) || 1, 1), 6);
   const lines = [];
   const add = (label, v) => { if (v) lines.push(`  ${label}: ${v}`); };
+  // タップや長押しのときも、画面に置いてあるテーマと、そこまでに書いたひとこと指示を伝える
+  const theme = str(p.theme, 80);
+  if (a.kind !== 'spawn' && theme && theme !== str(p.text, 120)) add('テーマ', theme);
   switch (a.kind) {
     case 'spawn':
-      add('気分', list(p.mood).join('・'));
+      add('気分', Array.isArray(p.mood) ? list(p.mood).join('・') : str(p.mood, 80)); // 画面は「前へ進む・冒険」のような文で送ってくる
       add('テーマ', str(p.theme, 80));
       if (!p.theme) add('ジャンルの目安', str(p.domain, 40));
       break;
     case 'deepen':
       add('もとの言葉', str(p.name, 60));
       add('ここまでの流れ', list(p.lineage).join(' → '));
+      add('途中で書いた指示', list(p.asks).join('、'));
       break;
     case 'guide':
       add('指示', str(p.text, 120) || '（指示なし。近くの言葉どうしをつなぐものを）');
@@ -110,6 +114,7 @@ function describeAsk(a) {
       add('もとの言葉', str(p.name, 60));
       add('近くにある言葉', list(p.around).join('、'));
       add('ここまでの流れ', list(p.lineage).join(' → '));
+      add('途中で書いた指示', list(p.asks).join('、'));
       break;
     case 'remake':
       add('入れかえる言葉', str(p.name, 60));

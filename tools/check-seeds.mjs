@@ -1,6 +1,7 @@
 // 「AIなし」の言葉の選び方（js/seeds.js）の点検: `node tools/check-seeds.mjs`
 // 何百回か出してみて、話題がばらけていないかを数える。`--show` をつけると、出た言葉の例も表示する。
-import { seedSpawn, seedDeepen, seedGuide, moodFromStroke, pickDomain } from '../js/seeds.js';
+import { seedSpawn, seedDeepen, seedGuide, seedAround, seedCrystal, seedRelate, relationText, themeReadable, moodFromStroke, pickDomain } from '../js/seeds.js';
+import { cleanName, parseItem } from '../js/brain.js';
 import { CONCEPTS, WORDS } from '../js/lexicon.js';
 
 const show = process.argv.includes('--show');
@@ -93,6 +94,54 @@ console.log('■ 深める（タップ）');
     for (const o of seedDeepen('温泉を数える', 3, ['温泉'], ['温泉'])) if (WORDS.has(o.name) && CONCEPTS.has(o.name) && !onsen.links.has(o.name) && !linked('温泉', o.name)) stray++;
   }
   check(stray === 0, '見方を変えた言葉を深めても、親の話題からそれない');
+}
+
+// ---------- 長押し ----------
+console.log('■ 長押し（テーマ・まわりと混ぜる）');
+{
+  // 目的を書くときによく使う言い回しから、話題を選べる
+  const plan = seedGuide({ text: '新しい企画のネタがほしい', n: 4 }).map((o) => o.name);
+  check(plan.includes('ひらめき') && themeReadable('新しい企画のネタがほしい'), '「企画のネタ」のような言い回しから、近い辞書の言葉が出る', plan.join(' / '));
+  const fun = seedGuide({ text: '週末にひとりで楽しめること', n: 4 }).map((o) => o.name);
+  check(fun.every((x) => CONCEPTS.get(x)?.domain === '音と遊び'), '「楽しめること」と書くと、遊びの言葉が出る', fun.join(' / '));
+  check(themeReadable('文化祭の出し物') && !themeReadable('なんとなく'), '話題を読み取れない文を見分けられる');
+}
+{
+  // 「港」から生まれた「港はかせ」を、もう一度「港」と混ぜない
+  const twice = new Set();
+  for (let i = 0; i < 200; i++) {
+    for (const o of seedAround({ name: '港', around: ['港はかせ', '港とフェリー', '朝もや', '灯台'], n: 3, avoid: ['港はかせ', '港とフェリー', '朝もや', '灯台'] })) if (o.name.split('港').length > 2) twice.add(o.name);
+  }
+  check(twice.size === 0, 'まわりと混ぜても、同じ言葉が重ならない', [...twice].slice(0, 3).join(' / '));
+}
+
+// ---------- つなぐ・キッカケにする ----------
+console.log('■ つなぐ・キッカケにする');
+{
+  check(relationText('灯台', '霧', 'のおとも') === '「霧」は「灯台」のおとも' && relationText('ねこ', 'こたつ', '冬の特等席') === '「ねこ」と「こたつ」：冬の特等席', '助詞から始まるひとことは、文として読める形で書く');
+  let odd = 0;
+  for (let i = 0; i < 200; i++) { const t = relationText('灯台', '霧', seedRelate('灯台', '霧')); if (/^(から|しながら|[のをがにへでと])/.test(t.split('：')[1] || '')) odd++; }
+  check(odd === 0, 'どのひとことも、助詞から始まる形のまま書かれない');
+}
+{
+  // テーマ（何もない所に書いたひとこと）の下の「リストにする」は、テーマにつけた言葉として扱わない
+  const p = { names: ['灯台', '港', '霧', 'リストにする', 'ご近所さんと'], asks: ['新しい企画のネタがほしい'], theme: '新しい企画のネタがほしい' };
+  const a = seedCrystal(p);
+  check(!a.title.includes('ほしいを') && a.wish.startsWith('テーマは「新しい企画のネタがほしい」です。') && a.wish.split('新しい企画のネタがほしい').length === 2 && a.wish.includes('リストにしたい'),
+    'テーマは文の先頭に1度だけ書き、「〜にする」の相手にしない', `${a.title}｜${a.wish}`);
+  const b = seedCrystal({ ...p, variant: 1 });
+  check(a.title !== b.title && a.wish !== b.wish, '「別の案にする」で、主役の言葉が変わる', `${a.title} → ${b.title}`);
+  const made = seedCrystal({ names: ['温泉', '物語にする', '卓球'], parents: { 物語にする: '温泉' } });
+  check(made.title === '温泉を物語にする', '言葉につけた「〜にする」は、これまでどおり主役になる', made.title);
+}
+
+// ---------- AIの答えを整える ----------
+console.log('■ AIの答えを整える');
+{
+  check(cleanName('1日だけの実験店', 16) === '1日だけの実験店' && cleanName('100年後の町', 16) === '100年後の町', '言葉の先頭の数字は消さない');
+  check(cleanName('1. 風鈴', 14) === '風鈴' && cleanName('2) スイカ割り', 14) === 'スイカ割り' && cleanName('・ 花火大会。', 14) === '花火大会' && cleanName('３：かき氷', 14) === 'かき氷', '番号つきリストの番号や記号は取りのぞく');
+  check(parseItem('🥁 演奏演奏') === null && parseItem('🎮 ゲームゲーム') === null && parseItem('☁️ ふわふわ')?.name === 'ふわふわ' && parseItem('1. 🎐 風鈴')?.name === '風鈴',
+    '同じ言葉を2回つなげただけの名前は、はじく');
 }
 
 if (problems.length) { console.log(`\n直すところ ${problems.length}件`); process.exit(1); }

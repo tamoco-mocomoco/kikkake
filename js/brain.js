@@ -3,7 +3,7 @@
 //   builtin : ブラウザ内蔵AI (Chrome などの Prompt API)。ダウンロード不要でいちばん早い
 //   webllm  : WebLLM (WebGPU) でモデルをダウンロードして端末上で実行
 //   seed    : AIなし（辞書の言葉のネットワークをたどる。seeds.js / lexicon.js）
-import { seedSpawn, seedDeepen, seedFuse, seedRelate, seedCrystal, seedGuide, seedAround, seedRemake, emojiFor } from './seeds.js?v=9';
+import { seedSpawn, seedDeepen, seedFuse, seedRelate, seedCrystal, seedGuide, seedAround, seedRemake, emojiFor } from './seeds.js?v=10';
 
 const WEBLLM_URL = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm';
 const PARALLEL = 10; // モデルのダウンロード並列数（WebLLM標準の4より回線を使い切れる）
@@ -38,7 +38,9 @@ function cleanText(s) {
 
 function cleanName(s, max) {
   let t = s
-    .replace(/^[\s\-*・•\d.)）:：]+/, '')
+    .replace(/^[\s\-*・•]+/, '')
+    .replace(/^[0-9０-９]+(?:\s*[.)）:：、．]|\s+)\s*/, '') // 「1. 」「2) 」のような番号だけ。「1日だけの店」の数字は残す
+    .replace(/^[\s\-*・•.)）:：]+/, '')
     .replace(/[「」『』"'`【】\[\]()（）]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -57,6 +59,12 @@ function looksJapanese(t) {
   return JA.test(t) || /^[A-Z0-9]{2,5}$/.test(t);
 }
 
+/** 「演奏演奏」のように、同じ言葉を2回つなげただけの名前（「ふわふわ」のような短いかなのくり返しは別） */
+function doubled(name) {
+  const m = name.match(/^(.{2,})\1$/u);
+  return !!m && ([...m[1]].length >= 3 || /\p{sc=Han}/u.test(m[1]));
+}
+
 /** 「絵文字 名前」または「絵文字 名前｜説明」の1行をパース */
 function parseItem(line) {
   let raw = line.trim();
@@ -68,6 +76,7 @@ function parseItem(line) {
   const name = cleanName(namePart || '', 14);
   if (!looksJapanese(name) || /^(絵文字|名前|出力|例|ルール|お題|ジャンル|はい|以下)/.test(name)) return null;
   if (!emoji && name.length > 12) return null; // 前置きの文章っぽい
+  if (doubled(name)) return null;
   let desc = descPart ? cleanName(descPart.replace(/[`*#<>]/g, ''), 40) : undefined;
   if (desc && !looksJapanese(desc)) desc = undefined;
   return { emoji: emoji || emojiFor(name), name, desc };
@@ -564,12 +573,12 @@ export class Brain {
   }
 
   /** タップ → n個の深掘り */
-  deepen({ name, lineage, avoid, n }, onItem) {
+  deepen({ name, lineage, avoid, n, theme = '', asks = [] }, onItem) {
     const fill = (got) => {
       const rest = seedDeepen(name, n - got.length, [...avoid, ...got.map((g) => g.name)], lineage);
       rest.forEach(onItem);
     };
-    if (this.mode === 'remote') return this._askItems('deepen', { name, lineage, avoid: avoid.slice(-40) }, n, [...avoid, name], onItem).then(fill);
+    if (this.mode === 'remote') return this._askItems('deepen', { name, lineage, theme, asks, avoid: avoid.slice(-40) }, n, [...avoid, name], onItem).then(fill);
     if (this.mode !== 'llm') return delay(350).then(() => fill([]));
     return this._enqueue(async () => {
       let got = [];
@@ -581,12 +590,12 @@ export class Brain {
   }
 
   /** 長押しのひとこと指示 → n個。text が空なら、近くの言葉だけを手がかりにする */
-  guide({ text = '', focus = null, around = [], lineage = [], avoid, n }, onItem) {
+  guide({ text = '', focus = null, around = [], lineage = [], avoid, n, theme = '' }, onItem) {
     const fill = (got) => {
       const rest = seedGuide({ text, focus, around, lineage, n: n - got.length, avoid: [...avoid, ...got.map((g) => g.name)] });
       rest.forEach(onItem);
     };
-    if (this.mode === 'remote') return this._askItems('guide', { text, focus, around, lineage, avoid: avoid.slice(-40) }, n, [...avoid, text, focus], onItem).then(fill);
+    if (this.mode === 'remote') return this._askItems('guide', { text, focus, around, lineage, theme, avoid: avoid.slice(-40) }, n, [...avoid, text, focus], onItem).then(fill);
     if (this.mode !== 'llm') return delay(350).then(() => fill([]));
     return this._enqueue(async () => {
       let got = [];
@@ -599,12 +608,12 @@ export class Brain {
   }
 
   /** まわりと混ぜて深める → n個 */
-  around({ name, around = [], lineage = [], avoid, n }, onItem) {
+  around({ name, around = [], lineage = [], avoid, n, theme = '', asks = [] }, onItem) {
     const fill = (got) => {
       const rest = seedAround({ name, around, lineage, n: n - got.length, avoid: [...avoid, ...got.map((g) => g.name)] });
       rest.forEach(onItem);
     };
-    if (this.mode === 'remote') return this._askItems('around', { name, around, lineage, avoid: avoid.slice(-40) }, n, [...avoid, name], onItem).then(fill);
+    if (this.mode === 'remote') return this._askItems('around', { name, around, lineage, theme, asks, avoid: avoid.slice(-40) }, n, [...avoid, name], onItem).then(fill);
     if (this.mode !== 'llm') return delay(350).then(() => fill([]));
     return this._enqueue(async () => {
       let got = [];
@@ -617,9 +626,9 @@ export class Brain {
   }
 
   /** まわりに合わせて作り直す → 置きかえる1個 */
-  remake({ name, around = [], avoid }) {
+  remake({ name, around = [], avoid, theme = '' }) {
     const fallback = () => seedRemake({ name, around, avoid });
-    if (this.mode === 'remote') return this._askItems('remake', { name, around, avoid: avoid.slice(-40) }, 1, [...avoid, name], () => {}).then((got) => got[0] || fallback());
+    if (this.mode === 'remote') return this._askItems('remake', { name, around, theme, avoid: avoid.slice(-40) }, 1, [...avoid, name], () => {}).then((got) => got[0] || fallback());
     if (this.mode !== 'llm') return delay(350).then(fallback);
     return this._enqueue(async () => {
       try {
@@ -662,8 +671,8 @@ export class Brain {
   }
 
   /** キッカケにする → タイトルと「やりたいこと」 */
-  crystallize({ summary, names, fusions = [], parents = {}, asks = [] }) {
-    const fallback = () => seedCrystal({ names, fusions, parents, asks });
+  crystallize({ summary, names, fusions = [], parents = {}, asks = [], theme = '', variant = 0 }) {
+    const fallback = () => seedCrystal({ names, fusions, parents, asks, theme, variant });
     if (this.mode === 'remote' && names.length) {
       return this._ask('crystallize', { summary }).then((res) => {
         const title = cleanName(String(res?.title || ''), 26);
@@ -689,3 +698,5 @@ export class Brain {
 }
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export { cleanName, parseItem }; // 点検用 (tools/check-seeds.mjs)

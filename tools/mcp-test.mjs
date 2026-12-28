@@ -112,6 +112,22 @@ async function main() {
   const done = await ai.tool('kikkake_answer', { answers: [{ id: id3, items: [{ emoji: '🏓', name: '温泉卓球大会', desc: '湯上がりに浴衣で勝負する' }] }, { id: id4, title: '温泉卓球の旅', wish: '友だちと温泉卓球の旅を計画したいです。' }, { id: 9999, label: 'x' }], wait_seconds: 0 });
   check('まとめて答えられる・知らない id は断る', (await ask3).body.items[0].desc === '湯上がりに浴衣で勝負する' && (await ask4).body.wish.endsWith('したいです。') && done.text.includes('#9999: 期限切れ'), done.text);
   check('形の合わない答えは断る', (await ai.tool('kikkake_answer', { answers: [], wait_seconds: 0 })).isError);
+  // 画面は、なぞったときの気分を「前へ進む・冒険」のような文で送ってくる
+  const ask5 = post(port, '/api/ask', { kind: 'spawn', mood: '前へ進む・冒険・外の世界', domain: '旅', avoid: [], n: 3 });
+  await sleep(100);
+  const ev5 = await ai.tool('kikkake_next', { wait_seconds: 5 });
+  check('なぞったときの気分が、文のままでもAIに伝わる', ev5.text.includes('気分: 前へ進む・冒険・外の世界') && ev5.text.includes('ジャンルの目安: 旅'), ev5.text);
+  await ai.tool('kikkake_answer', { answers: [{ id: Number(ev5.text.match(/#(\d+) spawn/)?.[1]), items: [{ emoji: '🧭', name: '1日だけの冒険' }] }], wait_seconds: 0 });
+  await ask5;
+  // タップしたときも、テーマと、そこまでに書いたひとこと指示が伝わる
+  const ask6 = post(port, '/api/ask', { kind: 'deepen', name: '暗号カード', lineage: ['なぞ解き'], theme: '文化祭の出し物', asks: ['お金をかけずに'], avoid: [], n: 3 });
+  const ask7 = post(port, '/api/ask', { kind: 'guide', text: '文化祭の出し物', theme: '文化祭の出し物', around: [], avoid: [], n: 4 });
+  await sleep(100);
+  const ev6 = await ai.tool('kikkake_next', { wait_seconds: 5 });
+  const [b6, b7] = [ev6.text.split(/\n(?=#\d+ )/).find((b) => / deepen/.test(b)) || '', ev6.text.split(/\n(?=#\d+ )/).find((b) => / guide/.test(b)) || ''];
+  check('タップしたときも、テーマとひとこと指示がAIに伝わる', b6.includes('テーマ: 文化祭の出し物') && b6.includes('途中で書いた指示: お金をかけずに') && !b7.includes('テーマ:'), ev6.text);
+  await ai.tool('kikkake_answer', { answers: [...ev6.text.matchAll(/#(\d+) (?:deepen|guide)/g)].map((m) => ({ id: Number(m[1]), items: [{ emoji: '🔦', name: 'あぶり出し' }] })), wait_seconds: 0 });
+  await Promise.all([ask6, ask7]);
 
   console.log('■ 待たせすぎない');
   const t0 = Date.now();
