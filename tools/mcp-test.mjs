@@ -112,6 +112,13 @@ async function main() {
   const done = await ai.tool('kikkake_answer', { answers: [{ id: id3, items: [{ emoji: '🏓', name: '温泉卓球大会', desc: '湯上がりに浴衣で勝負する' }] }, { id: id4, title: '温泉卓球の旅', wish: '友だちと温泉卓球の旅を計画したいです。' }, { id: 9999, label: 'x' }], wait_seconds: 0 });
   check('まとめて答えられる・知らない id は断る', (await ask3).body.items[0].desc === '湯上がりに浴衣で勝負する' && (await ask4).body.wish.endsWith('したいです。') && done.text.includes('#9999: 期限切れ'), done.text);
   check('形の合わない答えは断る', (await ai.tool('kikkake_answer', { answers: [], wait_seconds: 0 })).isError);
+  // 画面は、なぞったときの気分を「前へ進む・冒険」のような文で送ってくる
+  const ask5 = post(port, '/api/ask', { kind: 'spawn', mood: '前へ進む・冒険・外の世界', domain: '旅', avoid: [], n: 3 });
+  await sleep(100);
+  const ev5 = await ai.tool('kikkake_next', { wait_seconds: 5 });
+  check('なぞったときの気分が、文のままでもAIに伝わる', ev5.text.includes('気分: 前へ進む・冒険・外の世界') && ev5.text.includes('ジャンルの目安: 旅'), ev5.text);
+  await ai.tool('kikkake_answer', { answers: [{ id: Number(ev5.text.match(/#(\d+) spawn/)?.[1]), items: [{ emoji: '🧭', name: '1日だけの冒険' }] }], wait_seconds: 0 });
+  await ask5;
 
   console.log('■ 待たせすぎない');
   const t0 = Date.now();

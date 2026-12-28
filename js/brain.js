@@ -38,7 +38,9 @@ function cleanText(s) {
 
 function cleanName(s, max) {
   let t = s
-    .replace(/^[\s\-*・•\d.)）:：]+/, '')
+    .replace(/^[\s\-*・•]+/, '')
+    .replace(/^[0-9０-９]+(?:\s*[.)）:：、．]|\s+)\s*/, '') // 「1. 」「2) 」のような番号だけ。「1日だけの店」の数字は残す
+    .replace(/^[\s\-*・•.)）:：]+/, '')
     .replace(/[「」『』"'`【】\[\]()（）]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -57,6 +59,12 @@ function looksJapanese(t) {
   return JA.test(t) || /^[A-Z0-9]{2,5}$/.test(t);
 }
 
+/** 「演奏演奏」のように、同じ言葉を2回つなげただけの名前（「ふわふわ」のような短いかなのくり返しは別） */
+function doubled(name) {
+  const m = name.match(/^(.{2,})\1$/u);
+  return !!m && ([...m[1]].length >= 3 || /\p{sc=Han}/u.test(m[1]));
+}
+
 /** 「絵文字 名前」または「絵文字 名前｜説明」の1行をパース */
 function parseItem(line) {
   let raw = line.trim();
@@ -68,6 +76,7 @@ function parseItem(line) {
   const name = cleanName(namePart || '', 14);
   if (!looksJapanese(name) || /^(絵文字|名前|出力|例|ルール|お題|ジャンル|はい|以下)/.test(name)) return null;
   if (!emoji && name.length > 12) return null; // 前置きの文章っぽい
+  if (doubled(name)) return null;
   let desc = descPart ? cleanName(descPart.replace(/[`*#<>]/g, ''), 40) : undefined;
   if (desc && !looksJapanese(desc)) desc = undefined;
   return { emoji: emoji || emojiFor(name), name, desc };
@@ -662,8 +671,8 @@ export class Brain {
   }
 
   /** キッカケにする → タイトルと「やりたいこと」 */
-  crystallize({ summary, names, fusions = [], parents = {}, asks = [] }) {
-    const fallback = () => seedCrystal({ names, fusions, parents, asks });
+  crystallize({ summary, names, fusions = [], parents = {}, asks = [], theme = '', variant = 0 }) {
+    const fallback = () => seedCrystal({ names, fusions, parents, asks, theme, variant });
     if (this.mode === 'remote' && names.length) {
       return this._ask('crystallize', { summary }).then((res) => {
         const title = cleanName(String(res?.title || ''), 26);
@@ -689,3 +698,5 @@ export class Brain {
 }
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export { cleanName, parseItem }; // 点検用 (tools/check-seeds.mjs)

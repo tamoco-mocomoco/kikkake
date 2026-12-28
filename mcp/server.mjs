@@ -92,7 +92,7 @@ function describeAsk(a) {
   const add = (label, v) => { if (v) lines.push(`  ${label}: ${v}`); };
   switch (a.kind) {
     case 'spawn':
-      add('気分', list(p.mood).join('・'));
+      add('気分', Array.isArray(p.mood) ? list(p.mood).join('・') : str(p.mood, 80)); // 画面は「前へ進む・冒険」のような文で送ってくる
       add('テーマ', str(p.theme, 80));
       if (!p.theme) add('ジャンルの目安', str(p.domain, 40));
       break;

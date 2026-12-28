@@ -512,6 +512,14 @@ const RELATIONS = {
   t: ['を道具にする', 'にしまっておく', 'のおとも'],
 };
 
+// 助詞から始まるひとこと（のおとも・へ続く道 など）は、「B は A のおとも」と読む
+const JOINING = new Set(Object.values(RELATIONS).flat().filter((x) => /^(から|しながら|[のをがにへでと])/.test(x)));
+
+/** 依頼文に書くときの形: 「霧」は「灯台」のおとも ／ 「ねこ」と「こたつ」：冬の特等席 */
+export function relationText(a, b, label) {
+  return JOINING.has(label) ? `「${b}」は「${a}」${label}` : `「${a}」と「${b}」：${label}`;
+}
+
 export function seedRelate(a, b) {
   const kinds = new Set([core(a).kind, core(b).kind]);
   const typed = [...kinds].flatMap((k) => RELATIONS[k] || []);
@@ -526,10 +534,11 @@ export function seedRelate(a, b) {
 const quote = (list) => list.map((x) => `「${x}」`).join('');
 
 /**
- * @param {{names:string[], fusions?:string[], parents?:Record<string,string>, asks?:string[]}} p
- *   names: 手をかけた順の言葉 / fusions: 囲んで生まれたアイデア / parents: 言葉 → 親の言葉 / asks: 長押しで書いた指示
+ * @param {{names:string[], fusions?:string[], parents?:Record<string,string>, asks?:string[], theme?:string, variant?:number}} p
+ *   names: 手をかけた順の言葉 / fusions: 囲んで生まれたアイデア / parents: 言葉 → 親の言葉（ひとことは飛ばしたもの） / asks: 長押しで書いた指示
+ *   theme: 長押しで書いたテーマ / variant: 「別の案にする」を押した回数（主役にする言葉を切りかえる）
  */
-export function seedCrystal({ names = [], fusions = [], parents = {}, asks: wants = [] }) {
+export function seedCrystal({ names = [], fusions = [], parents = {}, asks: wants = [], theme = '', variant = 0 }) {
   const plain = names.filter((n) => !CHIP_BY_NAME.has(n));
   // 具体化（家族と・物語にする など）は、それがぶら下がっている言葉の条件として扱う
   const ownerOf = (n) => {
@@ -539,12 +548,17 @@ export function seedCrystal({ names = [], fusions = [], parents = {}, asks: want
   };
   const attached = names.filter((n) => CHIP_BY_NAME.has(n)).map((n) => ({ chip: CHIP_BY_NAME.get(n), owner: ownerOf(n) }));
   const made = attached.find((x) => x.chip.cat === 'make' && x.owner);
-  const subject = fusions[0] || made?.owner || plain[0] || names[0] || 'これ';
+  // 主役の候補: 囲んで生まれたアイデア → 「〜にする」をつけた言葉 → 手をかけた順。「別の案にする」のたびに次の候補へ
+  const cands = [...new Set([...fusions, made?.owner, ...plain].filter(Boolean))].slice(0, 5);
+  const subject = cands[variant % Math.max(cands.length, 1)] || names[0] || 'これ';
   const chips = attached.filter((x) => x.owner === subject).map((x) => x.chip);
+  // テーマ（何もない所に書いたひとこと）の下にある具体化は、全体の条件として扱う
+  const global = attached.filter((x) => !x.owner).map((x) => x.chip);
   const hints = plain.filter((n) => n !== subject).slice(0, 3);
   const make = chips.find((c) => c.cat === 'make');
-  const scene = chips.filter((c) => ['who', 'when', 'where', 'how', 'mood'].includes(c.cat)).slice(0, 3).map((c) => c.name);
-  const asks = chips.filter((c) => c.cat === 'ask').slice(0, 2).map((c) => c.name);
+  const scene = [...chips, ...global].filter((c) => ['who', 'when', 'where', 'how', 'mood'].includes(c.cat)).slice(0, 3).map((c) => c.name);
+  const shape = make ? null : global.find((c) => c.cat === 'make'); // テーマの下の「リストにする」など
+  const asks = [...chips, ...global].filter((c) => c.cat === 'ask').slice(0, 2).map((c) => c.name);
 
   const titles = make
     ? [`${subject}${make.particle}${make.name}`]
@@ -555,9 +569,11 @@ export function seedCrystal({ names = [], fusions = [], parents = {}, asks: want
   const opening = make
     ? `「${subject}」${make.particle}${make.tai}たいです。`
     : pick([`「${subject}」というイメージが気になっています。`, `「${subject}」から何か始めてみたいです。`, `いま「${subject}」にいちばん心が動いています。`]);
-  let wish = opening;
-  if (wants.length) wish += `${quote(wants.slice(-2))}という方向で考えています。`;
+  const dirs = wants.filter((w) => w !== theme).slice(-2); // テーマは先頭に書くので、くり返さない
+  let wish = (theme ? `テーマは「${theme}」です。` : '') + opening;
+  if (dirs.length) wish += `${quote(dirs)}という方向で考えています。`;
   if (scene.length) wish += `条件は${quote(scene)}です。`;
+  if (shape) wish += `できれば、最後は${shape.tai}たいです。`;
   if (hints.length) wish += `${quote(hints)}もヒントになりそうです。`;
   wish += asks.length ? `特に${quote(asks)}を知りたいです。` : pick(['自分に合った楽しみ方と、最初の一歩を見つけたいです。', 'どう形にできるか、いっしょに考えてほしいです。', 'まず何から手をつけるとよいか知りたいです。']);
   return { title, wish };
@@ -571,7 +587,7 @@ const DOMAIN_CUES = [
   ['旅', /旅|観光|おでかけ|お出かけ|出かけ|遠出/],
   ['自然', /自然|アウトドア|外で|景色/],
   ['いきもの', /動物|いきもの|生きもの|生き物|ペット/],
-  ['音と遊び', /音楽|遊|あそ|ゲーム|趣味|楽器/],
+  ['音と遊び', /音楽|遊|あそ|ゲーム|趣味|楽器|楽し|たのし|ひま|暇|娯楽/],
   ['つくる', /作|つく|創|手づくり|工作|DIY/i],
   ['仕事と学び', /仕事|勉強|学|キャリア|ビジネス/],
   ['暮らし', /暮らし|生活|おうち|家で|家の|家事|部屋/],
@@ -588,6 +604,13 @@ const STYLE_CUES = [
   [['who'], /だれと|誰と|いっしょ|一緒/], [['when'], /いつ/], [['where'], /どこで/],
   [['ask'], /質問|問い|なぜ|どうして|[?？]/], [['make'], /形に|作品|まとめ|何にする|発表/],
   [['who', 'when', 'where', 'how'], /具体|くわしく|詳しく|細かく|現実|実際/], [['mood'], /雰囲気|トーン/],
+];
+// 辞書にない言い回し → 近い辞書の言葉（「企画のネタ」→ ひらめき・発明 …）
+const WORD_CUES = [
+  [/企画|アイデア|ネタ|プロジェクト|新規|発想/, ['ひらめき', '発明', 'プレゼン', 'コンテスト']],
+  [/副業|ビジネス|事業|起業|商売|お店/, ['お店やさん', '会社', '職人']],
+  [/ブログ|記事|文章|エッセイ|書きたい|書くこと/, ['作文', '日記', '新聞']],
+  [/発表|スピーチ|プレゼン/, ['プレゼン', '会議']],
 ];
 const WILD_CUE = /逆|反対|ちがう|違う|別の|変な|へんな|意外|おもしろ|面白|ありえない/;
 // 条件の言い回し → 具体化の言葉（「もっと安く」→ お金をかけずに）
@@ -631,14 +654,25 @@ function wordsIn(text) {
 }
 
 function readText(text = '') {
+  const hits = wordsIn(text);
+  for (const [re, names] of WORD_CUES) {
+    if (!re.test(text)) continue;
+    for (const n of names) { const w = WORDS.get(n); if (w && !hits.includes(w)) hits.push(w); }
+  }
   return {
-    hits: wordsIn(text),
+    hits,
     domains: DOMAIN_CUES.filter(([, re]) => re.test(text)).map(([d]) => d),
     kinds: new Set(KIND_CUES.filter(([, re]) => re.test(text)).map(([k]) => k)),
     cats: [...new Set(STYLE_CUES.filter(([, re]) => re.test(text)).flatMap(([c]) => c))],
     conds: COND_CUES.filter(([re]) => re.test(text)).map(([, name]) => CHIP_BY_NAME.get(name)).filter(Boolean),
     wild: WILD_CUE.test(text),
   };
+}
+
+/** AIなしで、この文から話題（言葉・ジャンル・種類）を読み取れるか。読み取れないテーマは、なぞっても反映できない */
+export function themeReadable(text = '') {
+  const read = readText(text);
+  return read.hits.length > 0 || read.domains.length > 0 || read.kinds.size > 0;
 }
 
 /** 文章の手がかりに合う言葉 → 点数 */
@@ -763,7 +797,7 @@ export function seedAround({ name, around = [], n, avoid = [], lineage = [] }) {
   const f = core(name);
   const fw = wordOf(name);
   const conds = around.map((a) => CHIP_BY_NAME.get(a)).filter(Boolean);
-  const near = shuffled(around.filter((a) => !CHIP_BY_NAME.has(a)).map((a) => ({ c: core(a), w: wordOf(a) })).filter((x) => x.c.text !== f.text));
+  const near = shuffled(around.filter((a) => !CHIP_BY_NAME.has(a)).map((a) => ({ c: core(a), w: wordOf(a) })).filter((x) => !x.c.text.includes(f.text) && !f.text.includes(x.c.text)));
   const score = new Map();
   for (const x of near) if (x.w) for (const l of x.w.links) score.set(l, (score.get(l) || 0) + 1 + (fw?.links.has(l) ? 3 : 0));
   const list = ranked(score);
