@@ -3,7 +3,7 @@
 //   builtin : ブラウザ内蔵AI (Chrome などの Prompt API)。ダウンロード不要でいちばん早い
 //   webllm  : WebLLM (WebGPU) でモデルをダウンロードして端末上で実行
 //   seed    : AIなし（辞書の言葉のネットワークをたどる。seeds.js / lexicon.js）
-import { seedSpawn, seedDeepen, seedFuse, seedRelate, seedCrystal, seedGuide, seedAround, seedRemake, emojiFor } from './seeds.js?v=11';
+import { seedSpawn, seedDeepen, seedFuse, seedRelate, seedCrystal, seedGuide, seedAround, seedRemake, emojiFor } from './seeds.js?v=12';
 
 const WEBLLM_URL = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm';
 const PARALLEL = 10; // モデルのダウンロード並列数（WebLLM標準の4より回線を使い切れる）
@@ -658,8 +658,8 @@ export class Brain {
   }
 
   /** 囲む → 1つの新しいアイデア */
-  fuse({ members }) {
-    if (this.mode === 'remote') return this._askItems('fuse', { names: members.map((m) => m.name) }, 1, [], () => {}).then((got) => got[0] || seedFuse(members));
+  fuse({ members, theme = '' }) {
+    if (this.mode === 'remote') return this._askItems('fuse', { names: members.map((m) => m.name), theme }, 1, [], () => {}).then((got) => got[0] || seedFuse(members));
     if (this.mode !== 'llm') return delay(450).then(() => seedFuse(members));
     return this._enqueue(async () => {
       try {
@@ -704,6 +704,7 @@ export class Brain {
         const lines = text.split('\n').map((l) => l.replace(/^\s*(タイトル|1行目|2行目|説明|提案)\s*[:：]\s*/, '').trim()).filter(Boolean);
         const title = cleanName(lines[0] || '', 26);
         let wish = (lines[1] || '').replace(/^[「『"]|[」』"]$/g, '').trim();
+        wish = wishForm(wish);
         if (title && wish.length >= 8) {
           if (wish.length > 140) wish = wish.slice(0, 140);
           return { title, wish };
@@ -714,6 +715,11 @@ export class Brain {
   }
 }
 
+/** 「〜します。」で終わった答えを、頼んだ形の「〜したいです。」に直す（小さなAIは、ときどき言い切りで返す） */
+function wishForm(wish) {
+  return /たいです[。！!]?$/.test(wish) ? wish : wish.replace(/ます[。！!]?$/, 'たいです。');
+}
+
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export { cleanName, parseItem }; // 点検用 (tools/check-seeds.mjs)
+export { cleanName, parseItem, wishForm }; // 点検用 (tools/check-seeds.mjs)

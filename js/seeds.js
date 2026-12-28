@@ -7,7 +7,7 @@
 //   具体化     … だれと・いつ・どこで・何にする、を足していく（家族と / 物語にする）
 // 長押しのメニュー（ひとこと指示・まわりと混ぜる・作り直す）は、文章や近くの言葉を手がかりに選ぶ。
 // 最近出した言葉と切り口は覚えておき、まだ出していないものを優先する。
-import { CONCEPTS, DOMAINS, WORDS } from './lexicon.js?v=11';
+import { CONCEPTS, DOMAINS, WORDS } from './lexicon.js?v=12';
 
 export { DOMAINS };
 
@@ -94,6 +94,8 @@ export function pickDomain(mood) {
 
 // ---------- ずらし: 見方を変える切り口 ----------
 // [グループ, 絵文字, つくり方, 使える種類（省略＝どんな言葉にも使える）]
+// 4つめ: 合う言葉の種類（なければどれでも）。5つめ: 合うジャンル（「ラーメンを育てる」「お酒を数える」のようにならないよう、動きや感覚の切り口はジャンルをしぼる）
+const NOT_FOOD = ['旅', '自然', 'いきもの', '音と遊び', 'つくる', '暮らし', '未来と宇宙', 'まちと乗りもの', 'ふしぎと物語', '季節と行事'];
 const TWISTS = [
   ['time', '🌙', (x) => `真夜中の${x}`], ['time', '🌅', (x) => `夜明けの${x}`], ['time', '🧒', (x) => `子どものころの${x}`, 'tpahe'],
   ['time', '☔', (x) => `雨の日の${x}`, 'tpah'], ['time', '🎌', (x) => `年に一度の${x}`, 'tpaf'], ['time', '⏱️', (x) => `5分だけの${x}`, 'ape'],
@@ -108,29 +110,30 @@ const TWISTS = [
   ['flip', '❌', (x) => `${x}禁止の日`, 'tahe'], ['flip', '🤫', (x) => `ひみつの${x}`], ['flip', '🕰️', (x) => `100年後の${x}`], ['flip', '🦕', (x) => `大昔の${x}`],
   ['flip', '🔬', (x) => `世界一小さな${x}`, 'tphe'], ['flip', '👝', (x) => `ポケットに入る${x}`, 'th'], ['flip', '💨', (x) => `${x}が消えたら？`],
 
-  ['sense', '👂', (x) => `${x}の音`, 'tpae'], ['sense', '👃', (x) => `${x}の匂い`, 'tpahe'], ['sense', '✋', (x) => `${x}の手ざわり`, 'th'],
-  ['sense', '🎨', (x) => `${x}の色`, 'tpe'], ['sense', '👅', (x) => `${x}の味`, 't'], ['sense', '💭', (x) => `${x}の思い出`],
+  ['sense', '👂', (x) => `${x}の音`, 'tpae', NOT_FOOD], ['sense', '👃', (x) => `${x}の匂い`, 'tpahe'], ['sense', '✋', (x) => `${x}の手ざわり`, 'th', ['自然', 'いきもの', 'つくる', '暮らし']],
+  ['sense', '🎨', (x) => `${x}の色`, 'tpe'], ['sense', '👅', (x) => `${x}の味`, 't', ['食べもの']], ['sense', '💭', (x) => `${x}の思い出`],
 
   ['who', '🏅', (x) => `${x}名人`, 'ta'], ['who', '🎓', (x) => `${x}はかせ`, 'tahe'], ['who', '🌱', (x) => `はじめての${x}`],
   ['who', '🎒', (x) => `ひとりきりの${x}`, 'tpae'], ['who', '👯', (x) => `${x}好きの集まり`, 'tah'], ['who', '🧓', (x) => `おじいちゃんの${x}`, 'tpa'],
   ['who', '👶', (x) => `赤ちゃんと${x}`, 'pa'],
 
-  ['do', '🎁', (x) => `${x}を贈る`, 'tf'], ['do', '🧺', (x) => `${x}を集める`, 'th'], ['do', '🧑‍🏫', (x) => `${x}を教える`, 'taf'],
-  ['do', '📓', (x) => `${x}を記録する`], ['do', '🔧', (x) => `${x}を直す`, 'tp'], ['do', '🪴', (x) => `${x}を育てる`, 'thf'],
-  ['do', '🧭', (x) => `${x}をめぐる旅`], ['do', '🔢', (x) => `${x}を数える`, 'th'], ['do', '🛡️', (x) => `${x}を守る`, 'phf'],
-  ['do', '🔍', (x) => `${x}をさがす`, 'tphf'], ['do', '🎭', (x) => `${x}になりきる`, 'th'], ['do', '📣', (x) => `${x}を広める`, 'taf'],
-  ['do', '😊', (x) => `${x}の楽しみ方`], ['do', '🔰', (x) => `${x}のはじめ方`, 'ta'], ['do', '☝️', (x) => `${x}の選び方`, 'tp'],
+  ['do', '🎁', (x) => `${x}を贈る`, 't', ['食べもの', 'つくる', '暮らし', '季節と行事']], ['do', '🧺', (x) => `${x}を集める`, 't', NOT_FOOD], ['do', '🧑‍🏫', (x) => `${x}を教える`, 'a'],
+  ['do', '📓', (x) => `${x}を記録する`], ['do', '🔧', (x) => `${x}を直す`, 't', ['つくる', '暮らし', 'まちと乗りもの']], ['do', '🪴', (x) => `${x}を育てる`, 'th', ['自然', 'いきもの']],
+  ['do', '🧭', (x) => `${x}をめぐる旅`, 'tp'], ['do', '🔢', (x) => `${x}を数える`, 'th', ['自然', 'いきもの', '未来と宇宙']], ['do', '🛡️', (x) => `${x}を守る`, 'phf'],
+  ['do', '🔍', (x) => `${x}をさがす`, 'tphf'], ['do', '🎭', (x) => `${x}になりきる`, 'h'], ['do', '📣', (x) => `${x}を広める`, 'a'],
+  ['do', '😊', (x) => `${x}の楽しみ方`], ['do', '🔰', (x) => `${x}のはじめ方`, 'a'], ['do', '☝️', (x) => `${x}の選び方`, 'tp'],
   ['do', '💡', (x) => `${x}のコツ`, 'a'], ['do', '👣', (x) => `${x}めぐり`, 'tp'],
 
-  ['form', '📚', (x) => `${x}図鑑`], ['form', '🗺️', (x) => `${x}の地図`], ['form', '🎵', (x) => `${x}の歌`], ['form', '🎮', (x) => `${x}ゲーム`],
-  ['form', '📰', (x) => `${x}新聞`], ['form', '🏛️', (x) => `${x}の博物館`], ['form', '📅', (x) => `${x}カレンダー`], ['form', '🏫', (x) => `${x}の学校`],
-  ['form', '🎌', (x) => `${x}の日`, 'tpahf'], ['form', '🔮', (x) => `${x}占い`, 'tphf'], ['form', '❓', (x) => `${x}クイズ`], ['form', '📖', (x) => `${x}の絵本`],
-  ['form', '📔', (x) => `${x}日記`], ['form', '🏆', (x) => `${x}選手権`], ['form', '🏪', (x) => `${x}専門店`, 'thf'], ['form', '📷', (x) => `${x}の写真`, 'tph'],
+  // 形にする切り口は、種類が分かっている言葉にだけ（「応募の地図」「優勝図鑑」のようになるため）
+  ['form', '📚', (x) => `${x}図鑑`, 'tph'], ['form', '🗺️', (x) => `${x}の地図`, 'tp'], ['form', '🎵', (x) => `${x}の歌`, 'tpahe'], ['form', '🎮', (x) => `${x}ゲーム`, 'ta'],
+  ['form', '📰', (x) => `${x}新聞`, 'tpahe'], ['form', '🏛️', (x) => `${x}の博物館`, 'tp'], ['form', '📅', (x) => `${x}カレンダー`, 'tae'], ['form', '🏫', (x) => `${x}の学校`, 'tah'],
+  ['form', '🎌', (x) => `${x}の日`, 'tpahf'], ['form', '🔮', (x) => `${x}占い`, 'tphf'], ['form', '❓', (x) => `${x}クイズ`, 'tpahe'], ['form', '📖', (x) => `${x}の絵本`, 'tphe'],
+  ['form', '📔', (x) => `${x}日記`, 'tpahe'], ['form', '🏆', (x) => `${x}選手権`, 'ta'], ['form', '🏪', (x) => `${x}専門店`, 't'], ['form', '📷', (x) => `${x}の写真`, 'tph'],
 
   ['ask', '💗', (x) => `なぜ${x}が好き？`], ['ask', '🥚', (x) => `${x}のはじまり`], ['ask', '🔐', (x) => `${x}のひみつ`],
   ['ask', '🌟', (x) => `理想の${x}`], ['ask', '🎭', (x) => `${x}の裏がわ`], ['ask', '👍', (x) => `おすすめの${x}`], ['ask', '🥇', (x) => `最高の${x}とは？`],
   ['ask', '🤔', (x) => `${x}って何だろう`],
-].map(([group, emoji, make, kinds], i) => ({ id: `t${i}`, group, emoji, make, kinds }));
+].map(([group, emoji, make, kinds, domains], i) => ({ id: `t${i}`, group, emoji, make, kinds, domains }));
 
 // ---------- かけあわせ: 2つの言葉をひとつの名前にする形。[もとの言葉の種類][足す言葉の種類] ----------
 const LEAP_DEFAULT = {
@@ -193,7 +196,20 @@ for (const [cat, list] of Object.entries(CHIPS)) {
 const WORD_NAMES = [...WORDS.keys()].filter((n) => len(n) >= 2).sort((a, b) => len(b) - len(a) || (CONCEPTS.has(b) ? 1 : 0) - (CONCEPTS.has(a) ? 1 : 0));
 
 /** 名前にふくまれている辞書の言葉（いちばん長いもの） */
+/** 「はじめての観察」「観察図鑑」のように切り口をかぶせた名前から、もとの言葉（観察）を取り出す */
+function twistSubject(name) {
+  for (const t of TWISTS) {
+    const [pre, suf] = t.make('\u0001').split('\u0001');
+    if (!name.startsWith(pre) || !name.endsWith(suf) || name.length <= pre.length + suf.length) continue;
+    const w = WORDS.get(name.slice(pre.length, name.length - suf.length));
+    if (w) return w;
+  }
+  return null;
+}
+
 function baseOf(name) {
+  const sub = twistSubject(name); // 「はじめての観察」のもとは「はじめて」ではなく「観察」
+  if (sub) return sub;
   const hit = WORD_NAMES.find((n) => n !== name && name.includes(n));
   return hit ? WORDS.get(hit) : null;
 }
@@ -358,7 +374,8 @@ export function seedDeepen(name, n, avoid = [], lineage = [], { far = false } = 
     twist() {
       if (!subject || !twistable(subject, kind)) return false;
       // 「さかさまの〜」「〜のない世界」のような逆さの見方は、「意外な」「逆に」と頼まれたときだけ
-      const ok = TWISTS.filter((t) => !usedGroups.has(t.group) && (far ? t.group === 'flip' : t.group !== 'flip') && (!t.kinds || t.kinds.includes(kind)));
+      const dom = CONCEPTS.get(subject)?.domain;
+      const ok = TWISTS.filter((t) => !usedGroups.has(t.group) && (far ? t.group === 'flip' : t.group !== 'flip') && (!t.kinds || t.kinds.includes(kind)) && (!t.domains || t.domains.includes(dom)));
       for (const t of freshFirst(ok, (x) => x.id)) {
         // 「歌の歌」「日記日記」のように同じ言葉が重なる切り口は使わない
         const affix = t.make('').replace(/[のをがにで]/g, '');
@@ -614,9 +631,9 @@ const DOMAIN_CUES = [
   ['いきもの', /動物|いきもの|生きもの|生き物|ペット/],
   ['音と遊び', /音楽|遊|あそ|ゲーム|趣味|楽器|楽し|たのし|ひま|暇|娯楽/],
   ['つくる', /作|つく|創|手づくり|工作|DIY/i],
-  ['仕事と学び', /仕事|勉強|学|キャリア|ビジネス/],
+  ['仕事と学び', /仕事|勉強|学|キャリア|ビジネス|転職|就職|働/],
   ['暮らし', /暮らし|生活|おうち|家で|家の|家事|部屋/],
-  ['からだ', /運動|スポーツ|体を|からだ|健康/],
+  ['からだ', /運動|スポーツ|体を|からだ|健康|ダイエット|筋トレ|体力|やせ/],
   ['未来と宇宙', /未来|宇宙|SF|テクノロジー|技術|科学/i],
   ['人と気持ち', /友|家族|恋|気持ち|感情|人間関係|仲間/],
   ['まちと乗りもの', /街|まち|町|乗りもの|乗り物|都会|近所/],
@@ -636,6 +653,11 @@ const WORD_CUES = [
   [/副業|ビジネス|事業|起業|商売|お店/, ['お店やさん', '会社', '職人']],
   [/ブログ|記事|文章|エッセイ|書きたい|書くこと/, ['作文', '日記', '新聞']],
   [/発表|スピーチ|プレゼン/, ['プレゼン', '会議']],
+  [/送別|歓迎会|歓送迎|忘年会|新年会|宴会|パーティ|余興|出し物|打ち上げ|懇親|幹事/, ['乾杯', 'クイズ', 'カラオケ', '手品', '合唱', 'スピーチ', 'サプライズ', '花束']],
+  [/週末|休日|休みの日|連休|過ごし方|時間の使い方|ひまつぶし|暇つぶし/, ['散歩', 'ピクニック', '映画', '読書', '昼寝', '喫茶店', 'ドライブ', '公園']],
+  [/SNS|インスタ|投稿|ツイート|つぶやき|配信|映え/i, ['写真', 'スマホ', '動画', 'カメラ', '日記']],
+  [/自由研究/, ['実験', '観察', '工作', '虫とり', '図鑑', '顕微鏡']],
+  [/節約|貯金|お金をかけ/, ['お弁当', '家庭菜園', '図書館', '散歩']],
 ];
 const WILD_CUE = /逆|反対|ちがう|違う|別の|変な|へんな|意外|おもしろ|面白|ありえない/;
 // 条件の言い回し → 具体化の言葉（「もっと安く」→ お金をかけずに）
@@ -680,12 +702,14 @@ function wordsIn(text) {
 
 function readText(text = '') {
   const hits = wordsIn(text);
+  const cued = []; // 言い回しから読みかえた言葉（「送別会の出し物」→ 乾杯・クイズ …）
   for (const [re, names] of WORD_CUES) {
     if (!re.test(text)) continue;
-    for (const n of names) { const w = WORDS.get(n); if (w && !hits.includes(w)) hits.push(w); }
+    for (const n of names) { const w = WORDS.get(n); if (w && !hits.includes(w)) { hits.push(w); cued.push(w); } }
   }
   return {
     hits,
+    cued,
     domains: DOMAIN_CUES.filter(([, re]) => re.test(text)).map(([d]) => d),
     kinds: new Set(KIND_CUES.filter(([, re]) => re.test(text)).map(([k]) => k)),
     cats: [...new Set(STYLE_CUES.filter(([, re]) => re.test(text)).flatMap(([c]) => c))],
@@ -705,6 +729,8 @@ function poolFor(read, withHits = false) {
   const score = new Map();
   const bump = (name, s) => score.set(name, (score.get(name) || 0) + s);
   for (const w of read.hits) { if (withHits) bump(w.name, 3.5); for (const l of w.links) bump(l, 3); }
+  // 読みかえた言葉は、それ自体が話題の言葉なので、つながりの先の言葉より先に出す
+  if (!withHits) for (const w of read.cued) bump(w.name, 10);
   for (const d of read.domains) for (const n of DOMAINS[d]) bump(n, 2);
   if (read.kinds.size) for (const c of CONCEPTS.values()) if (read.kinds.has(c.kind)) bump(c.name, 1); // 「場所」「こと」などの指定
   for (const [name, s] of score) if (read.kinds.has(WORDS.get(name).kind)) score.set(name, s + 1.5);

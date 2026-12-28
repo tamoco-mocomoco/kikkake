@@ -1,7 +1,7 @@
 // キッカケ: なぞる・タップ・囲む・つなぐ・長押し で連想を育てるキャンバス
-import { Brain, MODELS, modelByKey } from './brain.js?v=11';
-import { qrSvg } from './qr.js?v=11';
-import { moodFromStroke, pickDomain, relationText, themeReadable } from './seeds.js?v=11';
+import { Brain, MODELS, modelByKey } from './brain.js?v=12';
+import { qrSvg } from './qr.js?v=12';
+import { moodFromStroke, pickDomain, relationText, themeReadable } from './seeds.js?v=12';
 
 const $ = (s) => document.querySelector(s);
 const stage = $('#stage');
@@ -492,10 +492,11 @@ function grow(node, n, run) {
   const ids = sprout(node, n);
   busy.add(node.id);
   render();
-  ensureVisible(ids);
+  const reveal = !remoteAct; // スマホからの操作では、大きな画面を動かさない（なぞったときと同じ）
+  if (reveal) ensureVisible(ids);
   run(filler(ids))
     .catch((e) => console.warn(e))
-    .finally(() => { busy.delete(node.id); settle(ids); revealNamed(ids); });
+    .finally(() => { busy.delete(node.id); settle(ids); if (reveal) revealNamed(ids); });
 }
 
 /** 親をさかのぼった言葉（指示のノードは飛ばす） */
@@ -578,7 +579,7 @@ function remake(node) {
   busy.add(id);
   render();
   const job = members.length >= 2
-    ? brain.fuse({ members: members.map((m) => ({ name: m.name, emoji: m.emoji })) })
+    ? brain.fuse({ members: members.map((m) => ({ name: m.name, emoji: m.emoji })), theme: state.theme })
     : brain.remake({ name: before.name, around: near, avoid, theme: state.theme });
   job.then((item) => item || before, (e) => { console.warn(e); return before; }).then((item) => {
     busy.delete(id);
@@ -624,7 +625,7 @@ function spawnFromAround(wp) {
     return n.id;
   });
   render();
-  ensureVisible(ids);
+  if (!remoteAct) ensureVisible(ids);
   brain.guide({ text: '', around: near.map((n) => n.name), avoid: names(), n: ids.length, theme: state.theme }, filler(ids))
     .catch((e) => console.warn(e))
     .finally(() => settle(ids));
@@ -644,8 +645,8 @@ function fuse(members) {
   state.nodes.push(n);
   state.groups.push({ id: newId('g'), members: members.map((m) => m.id), child: n.id });
   render();
-  ensureVisible([n.id]);
-  brain.fuse({ members: members.map((m) => ({ name: m.name, emoji: m.emoji })) })
+  if (!remoteAct) ensureVisible([n.id]);
+  brain.fuse({ members: members.map((m) => ({ name: m.name, emoji: m.emoji })), theme: state.theme })
     .then((item) => filler([n.id])(item))
     .catch((e) => console.warn(e))
     .finally(() => settle([n.id]));
@@ -863,7 +864,10 @@ function finishGesture(g) {
   if (local) fadeTrail();
 
   if (isClosed(g.pts)) { // 囲んだ
-    const inside = state.nodes.filter((n) => !n.pending && pointInPoly(n, wpts));
+    const all = state.nodes.filter((n) => !n.pending && pointInPoly(n, wpts));
+    // ひとこと（💬 テーマや指示）は、言葉ではなく頼みごと。ほかに言葉が2つ以上あれば、組み合わせには入れない
+    const words = all.filter((n) => n.kind !== 'note');
+    const inside = words.length >= 2 ? words : all;
     if (inside.length >= 2) return fuse(inside);
     if (inside.length === 1) return deepen(inside[0]);
     const cx = wpts.reduce((s, p) => s + p.x, 0) / wpts.length;
@@ -886,7 +890,8 @@ function finishGesture(g) {
 
 stage.addEventListener('wheel', (e) => {
   e.preventDefault();
-  if (e.ctrlKey || e.metaKey) zoomAt({ x: e.clientX, y: e.clientY }, Math.exp(-e.deltaY * 0.01));
+  // マウスのホイールは1目盛りが大きい（100ほど）ので、1回で変わる量をおさえる。トラックパッドのつまむ操作は小さな値が続けて届く
+  if (e.ctrlKey || e.metaKey) zoomAt({ x: e.clientX, y: e.clientY }, Math.exp(-clamp(e.deltaY, -25, 25) * 0.01));
   else { view.tx -= e.deltaX; view.ty -= e.deltaY; applyView(); saveSoon(); }
 }, { passive: false });
 for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, (e) => e.preventDefault());
@@ -1359,7 +1364,13 @@ function padSyncSoon(force = false) {
 const replyTo = (id, data) => postJson('/api/pad/reply', { to: id, data }).catch(() => {});
 
 /** スマホから届いた操作を、この画面で実行する */
-function runAct({ from, action: a }) {
+let remoteAct = false; // 実行している間だけ true
+function runAct(msg) {
+  remoteAct = true;
+  try { return runRemote(msg); } finally { remoteAct = false; }
+}
+
+function runRemote({ from, action: a }) {
   if (!from || !a || typeof a !== 'object') return;
   const node = typeof a.node === 'string' ? byId(a.node) : null;
   const ready = node && !node.pending;
@@ -1456,10 +1467,15 @@ async function joinAsPhone() {
       syncLinks();
     }
   });
+  let lostAt = 0, lostTold = false; // つながらなくなった時刻 / 切れたと知らせたか
+  es.addEventListener('hello', () => { lostAt = 0; lostTold = false; });
   es.onerror = () => {
+    // パソコン側で「つなぐのをやめる」を押すと窓口ごと閉じるので、つなぎ直しは成功しない。しばらく続いたら、切れたと知らせる
+    lostAt = lostAt || performance.now();
+    const gone = es.readyState === EventSource.CLOSED || performance.now() - lostAt > 8000;
     $('#ai-chip').dataset.state = 'error';
-    $('#ai-chip-text').textContent = es.readyState === EventSource.CLOSED ? '接続が切れました' : 'つなぎ直しています…';
-    if (es.readyState === EventSource.CLOSED) toast('接続が切れました。パソコンの画面のQRコードを読み直してください');
+    $('#ai-chip-text').textContent = gone ? '接続が切れました' : 'つなぎ直しています…';
+    if (gone && !lostTold) { lostTold = true; toast('接続が切れました。パソコンの画面のQRコードを読み直してください', 6000); }
   };
   if (!localStorage.getItem(STORE.seen)) { localStorage.setItem(STORE.seen, '1'); openOverlay('#intro'); }
   return true;

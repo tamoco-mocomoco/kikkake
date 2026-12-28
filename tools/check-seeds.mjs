@@ -1,7 +1,7 @@
 // 「AIなし」の言葉の選び方（js/seeds.js）の点検: `node tools/check-seeds.mjs`
 // 何百回か出してみて、話題がばらけていないかを数える。`--show` をつけると、出た言葉の例も表示する。
-import { seedSpawn, seedDeepen, seedGuide, seedAround, seedCrystal, seedRelate, relationText, themeReadable, moodFromStroke, pickDomain } from '../js/seeds.js';
-import { cleanName, parseItem, PROMPTS } from '../js/brain.js';
+import { seedSpawn, seedDeepen, seedGuide, seedAround, seedCrystal, seedFuse, seedRelate, relationText, themeReadable, moodFromStroke, pickDomain } from '../js/seeds.js';
+import { cleanName, parseItem, wishForm, PROMPTS } from '../js/brain.js';
 import { CONCEPTS, WORDS } from '../js/lexicon.js';
 
 const show = process.argv.includes('--show');
@@ -122,9 +122,48 @@ console.log('■ 長押し（テーマ・まわりと混ぜる）');
   // 目的を書くときによく使う言い回しから、話題を選べる
   const plan = seedGuide({ text: '新しい企画のネタがほしい', n: 4 }).map((o) => o.name);
   check(plan.includes('ひらめき') && themeReadable('新しい企画のネタがほしい'), '「企画のネタ」のような言い回しから、近い辞書の言葉が出る', plan.join(' / '));
-  const fun = seedGuide({ text: '週末にひとりで楽しめること', n: 4 }).map((o) => o.name);
+  const fun = seedGuide({ text: 'ひとりで楽しめること', n: 4 }).map((o) => o.name);
   check(fun.every((x) => CONCEPTS.get(x)?.domain === '音と遊び'), '「楽しめること」と書くと、遊びの言葉が出る', fun.join(' / '));
+  const weekend = seedGuide({ text: '週末の過ごし方', n: 4 }).map((o) => o.name);
+  check(weekend.some((x) => ['散歩', 'ピクニック', '映画', '読書', '昼寝', '喫茶店', 'ドライブ', '公園'].includes(x)), '「週末の過ごし方」から、休みの日の言葉が出る', weekend.join(' / '));
   check(themeReadable('文化祭の出し物') && !themeReadable('なんとなく'), '話題を読み取れない文を見分けられる');
+  // 入力欄の例に出している文と、よくある目的は、AIなしでも話題を選べる
+  const common = ['文化祭の出し物', '週末の過ごし方', '送別会の出し物', '忘年会の余興', 'SNSに書くネタがほしい', '夏休みの自由研究', '転職を考えている', 'ダイエット', '節約したい', 'ひとりの時間の使い方'];
+  const unread = common.filter((t) => !themeReadable(t));
+  check(unread.length === 0, '入力欄の例の文や、よくある目的から、話題を選べる', unread.join(' / '));
+  const party = seedGuide({ text: '送別会の出し物', n: 4 }).map((o) => o.name);
+  check(party.some((x) => ['乾杯', 'クイズ', 'カラオケ', '手品', '合唱', 'スピーチ', 'サプライズ', '花束'].includes(x)), '「送別会の出し物」から、会の言葉が出る', party.join(' / '));
+}
+{
+  // 動きや感覚の切り口は、合うジャンルの言葉にだけかぶせる（「ラーメンを育てる」「お酒を数える」にしない）
+  const odd = new Set();
+  const FOOD = [...CONCEPTS.values()].filter((c) => c.domain === '食べもの').map((c) => c.name);
+  for (const name of FOOD) {
+    let avoid = [];
+    for (let r = 0; r < 6; r++) {
+      const got = seedDeepen(name, 3, avoid, []).map((o) => o.name);
+      for (const x of got) if (/を(育てる|数える|直す|教える|広める)$|になりきる$|の(音|手ざわり)$/.test(x)) odd.add(x);
+      avoid = [...avoid, ...got];
+    }
+  }
+  check(odd.size === 0, '食べものに「〜を育てる」「〜を数える」「〜の音」をかぶせない', [...odd].slice(0, 4).join(' / '));
+  // 種類の分からない言葉（辞書の枝の言葉）には、形にする切り口をかぶせない
+  const forms = new Set();
+  for (const name of ['応募', '優勝', '試作', '仮説', '観察']) {
+    let avoid = [];
+    for (let r = 0; r < 8; r++) {
+      const got = seedDeepen(name, 3, avoid, []).map((o) => o.name);
+      for (const x of got) if (/(図鑑|の地図|の博物館|の学校|カレンダー|選手権|専門店|をめぐる旅)$/.test(x)) forms.add(x);
+      avoid = [...avoid, ...got];
+    }
+  }
+  check(forms.size === 0, '「応募の地図」「優勝図鑑」のような形にしない', [...forms].slice(0, 4).join(' / '));
+}
+{
+  // 「はじめての観察」を囲んだとき、もとの言葉は「はじめて」ではなく「観察」
+  const cut = new Set();
+  for (let i = 0; i < 60; i++) { const f = seedFuse([{ name: '虫めがね' }, { name: 'はじめての観察' }]); if (!`${f.name}${f.desc}`.includes('観察')) cut.add(f.name); }
+  check(cut.size === 0, '切り口をかぶせた言葉を囲んでも、もとの言葉が途中で切れない', [...cut].slice(0, 3).join(' / '));
 }
 {
   // 「港」から生まれた「港はかせ」を、もう一度「港」と混ぜない
@@ -162,6 +201,8 @@ console.log('■ AIの答えを整える');
   check(cleanName('1. 風鈴', 14) === '風鈴' && cleanName('2) スイカ割り', 14) === 'スイカ割り' && cleanName('・ 花火大会。', 14) === '花火大会' && cleanName('３：かき氷', 14) === 'かき氷', '番号つきリストの番号や記号は取りのぞく');
   check(parseItem('🥁 演奏演奏') === null && parseItem('🎮 ゲームゲーム') === null && parseItem('☁️ ふわふわ')?.name === 'ふわふわ' && parseItem('1. 🎐 風鈴')?.name === '風鈴',
     '同じ言葉を2回つなげただけの名前は、はじく');
+  check(wishForm('写真を撮って、SNSで共有します。') === '写真を撮って、SNSで共有したいです。' && wishForm('レシピを考えます') === 'レシピを考えたいです。' && wishForm('企画を立てたいです。') === '企画を立てたいです。' && wishForm('みんなで共有したいです！') === 'みんなで共有したいです！',
+    '「〜します。」で終わった答えは、「〜したいです。」に直す');
 }
 
 {
