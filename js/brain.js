@@ -573,12 +573,12 @@ export class Brain {
   }
 
   /** タップ → n個の深掘り */
-  deepen({ name, lineage, avoid, n }, onItem) {
+  deepen({ name, lineage, avoid, n, theme = '', asks = [] }, onItem) {
     const fill = (got) => {
       const rest = seedDeepen(name, n - got.length, [...avoid, ...got.map((g) => g.name)], lineage);
       rest.forEach(onItem);
     };
-    if (this.mode === 'remote') return this._askItems('deepen', { name, lineage, avoid: avoid.slice(-40) }, n, [...avoid, name], onItem).then(fill);
+    if (this.mode === 'remote') return this._askItems('deepen', { name, lineage, theme, asks, avoid: avoid.slice(-40) }, n, [...avoid, name], onItem).then(fill);
     if (this.mode !== 'llm') return delay(350).then(() => fill([]));
     return this._enqueue(async () => {
       let got = [];
@@ -590,12 +590,12 @@ export class Brain {
   }
 
   /** 長押しのひとこと指示 → n個。text が空なら、近くの言葉だけを手がかりにする */
-  guide({ text = '', focus = null, around = [], lineage = [], avoid, n }, onItem) {
+  guide({ text = '', focus = null, around = [], lineage = [], avoid, n, theme = '' }, onItem) {
     const fill = (got) => {
       const rest = seedGuide({ text, focus, around, lineage, n: n - got.length, avoid: [...avoid, ...got.map((g) => g.name)] });
       rest.forEach(onItem);
     };
-    if (this.mode === 'remote') return this._askItems('guide', { text, focus, around, lineage, avoid: avoid.slice(-40) }, n, [...avoid, text, focus], onItem).then(fill);
+    if (this.mode === 'remote') return this._askItems('guide', { text, focus, around, lineage, theme, avoid: avoid.slice(-40) }, n, [...avoid, text, focus], onItem).then(fill);
     if (this.mode !== 'llm') return delay(350).then(() => fill([]));
     return this._enqueue(async () => {
       let got = [];
@@ -608,12 +608,12 @@ export class Brain {
   }
 
   /** まわりと混ぜて深める → n個 */
-  around({ name, around = [], lineage = [], avoid, n }, onItem) {
+  around({ name, around = [], lineage = [], avoid, n, theme = '', asks = [] }, onItem) {
     const fill = (got) => {
       const rest = seedAround({ name, around, lineage, n: n - got.length, avoid: [...avoid, ...got.map((g) => g.name)] });
       rest.forEach(onItem);
     };
-    if (this.mode === 'remote') return this._askItems('around', { name, around, lineage, avoid: avoid.slice(-40) }, n, [...avoid, name], onItem).then(fill);
+    if (this.mode === 'remote') return this._askItems('around', { name, around, lineage, theme, asks, avoid: avoid.slice(-40) }, n, [...avoid, name], onItem).then(fill);
     if (this.mode !== 'llm') return delay(350).then(() => fill([]));
     return this._enqueue(async () => {
       let got = [];
@@ -626,9 +626,9 @@ export class Brain {
   }
 
   /** まわりに合わせて作り直す → 置きかえる1個 */
-  remake({ name, around = [], avoid }) {
+  remake({ name, around = [], avoid, theme = '' }) {
     const fallback = () => seedRemake({ name, around, avoid });
-    if (this.mode === 'remote') return this._askItems('remake', { name, around, avoid: avoid.slice(-40) }, 1, [...avoid, name], () => {}).then((got) => got[0] || fallback());
+    if (this.mode === 'remote') return this._askItems('remake', { name, around, theme, avoid: avoid.slice(-40) }, 1, [...avoid, name], () => {}).then((got) => got[0] || fallback());
     if (this.mode !== 'llm') return delay(350).then(fallback);
     return this._enqueue(async () => {
       try {

@@ -119,6 +119,15 @@ async function main() {
   check('なぞったときの気分が、文のままでもAIに伝わる', ev5.text.includes('気分: 前へ進む・冒険・外の世界') && ev5.text.includes('ジャンルの目安: 旅'), ev5.text);
   await ai.tool('kikkake_answer', { answers: [{ id: Number(ev5.text.match(/#(\d+) spawn/)?.[1]), items: [{ emoji: '🧭', name: '1日だけの冒険' }] }], wait_seconds: 0 });
   await ask5;
+  // タップしたときも、テーマと、そこまでに書いたひとこと指示が伝わる
+  const ask6 = post(port, '/api/ask', { kind: 'deepen', name: '暗号カード', lineage: ['なぞ解き'], theme: '文化祭の出し物', asks: ['お金をかけずに'], avoid: [], n: 3 });
+  const ask7 = post(port, '/api/ask', { kind: 'guide', text: '文化祭の出し物', theme: '文化祭の出し物', around: [], avoid: [], n: 4 });
+  await sleep(100);
+  const ev6 = await ai.tool('kikkake_next', { wait_seconds: 5 });
+  const [b6, b7] = [ev6.text.split(/\n(?=#\d+ )/).find((b) => / deepen/.test(b)) || '', ev6.text.split(/\n(?=#\d+ )/).find((b) => / guide/.test(b)) || ''];
+  check('タップしたときも、テーマとひとこと指示がAIに伝わる', b6.includes('テーマ: 文化祭の出し物') && b6.includes('途中で書いた指示: お金をかけずに') && !b7.includes('テーマ:'), ev6.text);
+  await ai.tool('kikkake_answer', { answers: [...ev6.text.matchAll(/#(\d+) (?:deepen|guide)/g)].map((m) => ({ id: Number(m[1]), items: [{ emoji: '🔦', name: 'あぶり出し' }] })), wait_seconds: 0 });
+  await Promise.all([ask6, ask7]);
 
   console.log('■ 待たせすぎない');
   const t0 = Date.now();

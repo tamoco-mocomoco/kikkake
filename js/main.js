@@ -484,6 +484,13 @@ function lineageOf(node) {
   return out.slice(-3);
 }
 
+/** その言葉にたどり着くまでに書いた、ひとこと指示（近い順に2つまで。テーマは別に渡す） */
+function asksOf(node) {
+  const out = [];
+  for (let p = node.parent && byId(node.parent), k = 0; p && k < 8; p = p.parent && byId(p.parent), k++) if (p.kind === 'note' && p.name !== state.theme) out.push(p.name);
+  return out.slice(0, 2);
+}
+
 /** まわりの言葉: 線・囲みでつながるもの → 近くにあるもの → 親 → 子 の順に最大5つ */
 function around(target, selfId = null) {
   const out = [];
@@ -513,6 +520,7 @@ function noteContext(note) {
     lineage: owner ? lineageOf(owner) : [],
     around: around(owner || note, owner?.id).map((n) => n.name),
     avoid: names(),
+    theme: state.theme,
   };
 }
 
@@ -522,7 +530,7 @@ function deepen(node) {
   flags.deepened = true;
   // 指示のノードをタップ → 同じ指示でもっと出す
   if (node.kind === 'note') return grow(node, 3, (fill) => brain.guide({ ...noteContext(node), n: 3 }, fill));
-  grow(node, 3, (fill) => brain.deepen({ name: node.name, lineage: lineageOf(node), avoid: names(), n: 3 }, fill));
+  grow(node, 3, (fill) => brain.deepen({ name: node.name, lineage: lineageOf(node), avoid: names(), n: 3, theme: state.theme, asks: asksOf(node) }, fill));
 }
 
 /** 長押し →「まわりと混ぜて深める」 */
@@ -532,7 +540,7 @@ function deepenAround(node) {
   if (!near.length) return;
   pushHistory();
   flags.deepened = true;
-  grow(node, 3, (fill) => brain.around({ name: node.name, around: near.map((n) => n.name), lineage: lineageOf(node), avoid: names(), n: 3 }, fill));
+  grow(node, 3, (fill) => brain.around({ name: node.name, around: near.map((n) => n.name), lineage: lineageOf(node), avoid: names(), n: 3, theme: state.theme, asks: asksOf(node) }, fill));
 }
 
 /** 長押し →「作り直す」: 中身だけ入れかえる。囲んで生まれたアイデアは、同じ材料で別の案にする */
@@ -550,7 +558,7 @@ function remake(node) {
   render();
   const job = members.length >= 2
     ? brain.fuse({ members: members.map((m) => ({ name: m.name, emoji: m.emoji })) })
-    : brain.remake({ name: before.name, around: near, avoid });
+    : brain.remake({ name: before.name, around: near, avoid, theme: state.theme });
   job.then((item) => item || before, (e) => { console.warn(e); return before; }).then((item) => {
     busy.delete(id);
     const cur = byId(id);
@@ -596,7 +604,7 @@ function spawnFromAround(wp) {
   });
   render();
   ensureVisible(ids);
-  brain.guide({ text: '', around: near.map((n) => n.name), avoid: names(), n: ids.length }, filler(ids))
+  brain.guide({ text: '', around: near.map((n) => n.name), avoid: names(), n: ids.length, theme: state.theme }, filler(ids))
     .catch((e) => console.warn(e))
     .finally(() => settle(ids));
 }
