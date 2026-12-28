@@ -579,7 +579,7 @@ function remake(node) {
   busy.add(id);
   render();
   const job = members.length >= 2
-    ? brain.fuse({ members: members.map((m) => ({ name: m.name, emoji: m.emoji })) })
+    ? brain.fuse({ members: members.map((m) => ({ name: m.name, emoji: m.emoji })), theme: state.theme })
     : brain.remake({ name: before.name, around: near, avoid, theme: state.theme });
   job.then((item) => item || before, (e) => { console.warn(e); return before; }).then((item) => {
     busy.delete(id);
@@ -646,7 +646,7 @@ function fuse(members) {
   state.groups.push({ id: newId('g'), members: members.map((m) => m.id), child: n.id });
   render();
   if (!remoteAct) ensureVisible([n.id]);
-  brain.fuse({ members: members.map((m) => ({ name: m.name, emoji: m.emoji })) })
+  brain.fuse({ members: members.map((m) => ({ name: m.name, emoji: m.emoji })), theme: state.theme })
     .then((item) => filler([n.id])(item))
     .catch((e) => console.warn(e))
     .finally(() => settle([n.id]));
@@ -864,7 +864,10 @@ function finishGesture(g) {
   if (local) fadeTrail();
 
   if (isClosed(g.pts)) { // 囲んだ
-    const inside = state.nodes.filter((n) => !n.pending && pointInPoly(n, wpts));
+    const all = state.nodes.filter((n) => !n.pending && pointInPoly(n, wpts));
+    // ひとこと（💬 テーマや指示）は、言葉ではなく頼みごと。ほかに言葉が2つ以上あれば、組み合わせには入れない
+    const words = all.filter((n) => n.kind !== 'note');
+    const inside = words.length >= 2 ? words : all;
     if (inside.length >= 2) return fuse(inside);
     if (inside.length === 1) return deepen(inside[0]);
     const cx = wpts.reduce((s, p) => s + p.x, 0) / wpts.length;

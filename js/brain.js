@@ -658,8 +658,8 @@ export class Brain {
   }
 
   /** 囲む → 1つの新しいアイデア */
-  fuse({ members }) {
-    if (this.mode === 'remote') return this._askItems('fuse', { names: members.map((m) => m.name) }, 1, [], () => {}).then((got) => got[0] || seedFuse(members));
+  fuse({ members, theme = '' }) {
+    if (this.mode === 'remote') return this._askItems('fuse', { names: members.map((m) => m.name), theme }, 1, [], () => {}).then((got) => got[0] || seedFuse(members));
     if (this.mode !== 'llm') return delay(450).then(() => seedFuse(members));
     return this._enqueue(async () => {
       try {

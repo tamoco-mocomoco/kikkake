@@ -122,12 +122,15 @@ async function main() {
   // タップしたときも、テーマと、そこまでに書いたひとこと指示が伝わる
   const ask6 = post(port, '/api/ask', { kind: 'deepen', name: '暗号カード', lineage: ['なぞ解き'], theme: '文化祭の出し物', asks: ['お金をかけずに'], avoid: [], n: 3 });
   const ask7 = post(port, '/api/ask', { kind: 'guide', text: '文化祭の出し物', theme: '文化祭の出し物', around: [], avoid: [], n: 4 });
+  const ask8 = post(port, '/api/ask', { kind: 'fuse', names: ['演劇', '看板づくり'], theme: '文化祭の出し物', n: 1 });
   await sleep(100);
   const ev6 = await ai.tool('kikkake_next', { wait_seconds: 5 });
   const [b6, b7] = [ev6.text.split(/\n(?=#\d+ )/).find((b) => / deepen/.test(b)) || '', ev6.text.split(/\n(?=#\d+ )/).find((b) => / guide/.test(b)) || ''];
   check('タップしたときも、テーマとひとこと指示がAIに伝わる', b6.includes('テーマ: 文化祭の出し物') && b6.includes('途中で書いた指示: お金をかけずに') && !b7.includes('テーマ:'), ev6.text);
-  await ai.tool('kikkake_answer', { answers: [...ev6.text.matchAll(/#(\d+) (?:deepen|guide)/g)].map((m) => ({ id: Number(m[1]), items: [{ emoji: '🔦', name: 'あぶり出し' }] })), wait_seconds: 0 });
-  await Promise.all([ask6, ask7]);
+  const b8 = ev6.text.split(/\n(?=#\d+ )/).find((b) => / fuse/.test(b)) || '';
+  check('囲んだときも、テーマがAIに伝わる', b8.includes('テーマ: 文化祭の出し物') && b8.includes('演劇 × 看板づくり'), ev6.text);
+  await ai.tool('kikkake_answer', { answers: [...ev6.text.matchAll(/#(\d+) (?:deepen|guide|fuse)/g)].map((m) => ({ id: Number(m[1]), items: [{ emoji: '🔦', name: 'あぶり出し' }] })), wait_seconds: 0 });
+  await Promise.all([ask6, ask7, ask8]);
 
   console.log('■ 待たせすぎない');
   const t0 = Date.now();
