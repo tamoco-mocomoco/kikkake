@@ -704,6 +704,7 @@ export class Brain {
         const lines = text.split('\n').map((l) => l.replace(/^\s*(タイトル|1行目|2行目|説明|提案)\s*[:：]\s*/, '').trim()).filter(Boolean);
         const title = cleanName(lines[0] || '', 26);
         let wish = (lines[1] || '').replace(/^[「『"]|[」』"]$/g, '').trim();
+        wish = wishForm(wish);
         if (title && wish.length >= 8) {
           if (wish.length > 140) wish = wish.slice(0, 140);
           return { title, wish };
@@ -714,6 +715,11 @@ export class Brain {
   }
 }
 
+/** 「〜します。」で終わった答えを、頼んだ形の「〜したいです。」に直す（小さなAIは、ときどき言い切りで返す） */
+function wishForm(wish) {
+  return /たいです[。！!]?$/.test(wish) ? wish : wish.replace(/ます[。！!]?$/, 'たいです。');
+}
+
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export { cleanName, parseItem }; // 点検用 (tools/check-seeds.mjs)
+export { cleanName, parseItem, wishForm }; // 点検用 (tools/check-seeds.mjs)
