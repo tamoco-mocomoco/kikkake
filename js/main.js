@@ -76,15 +76,26 @@ function fitView() {
 /** 上下の帯やボタンをよけた、言葉が読める範囲（画面の座標） */
 function safeArea() {
   // 上はロゴとテーマの帯、下はボタンと手引きの文をよける
-  const top = Math.max($('#top').getBoundingClientRect().bottom, state.theme ? $('#theme').getBoundingClientRect().bottom : 0) + 6;
+  const strip = state.theme ? $('#theme') : $('#theme-start').classList.contains('mini') && !$('#theme-start').hidden ? $('#theme-start') : null;
+  const top = Math.max($('#top').getBoundingClientRect().bottom, strip ? strip.getBoundingClientRect().bottom : 0) + 6;
   return { x0: 0, x1: innerWidth, y0: top, y1: $('#dock').getBoundingClientRect().top - 44 };
 }
 
-/** 丸と、その下に出る名前（と説明）が占める範囲（画面の座標） */
+/** 丸と、その下に出る名前（と説明）が占める範囲（キャンバスの座標） */
+function worldBox(n) {
+  const r = (SIZE[n.kind] || 76) / 2, fusion = n.kind === 'fusion';
+  // 名前は1文字13pxほど（囲んでできたアイデアは14px）。説明は幅170pxで折り返す（1行に14文字ほど）
+  const nameW = n.pending ? (fusion ? 200 : 140) : Math.min([...n.name].length * (fusion ? 14 : 13) + 24, 250);
+  const descLen = n.desc ? [...n.desc].length : fusion && n.pending ? 40 : 0; // 囲んだアイデアには、あとから説明がつく
+  const half = Math.max(r + 14, nameW / 2, descLen ? 91 : 0);
+  const textH = descLen ? 30 + Math.ceil(descLen / 14) * 16 : 34;
+  return { x0: n.x - half, x1: n.x + half, y0: n.y - (r + 12), y1: n.y + r + textH };
+}
+
+/** 同じ範囲を、画面の座標で */
 function screenBox(n) {
-  const p = toScreen(n), r = (SIZE[n.kind] || 76) / 2;
-  const half = Math.max(r + 14, n.pending ? 70 : Math.min([...n.name].length * 13 + 24, 200) / 2) * view.s; // 名前は1文字13pxほど
-  return { x0: p.x - half, x1: p.x + half, y0: p.y - (r + 12) * view.s, y1: p.y + (r + (n.desc ? 80 : 34)) * view.s };
+  const b = worldBox(n), a = toScreen({ x: b.x0, y: b.y0 }), c = toScreen({ x: b.x1, y: b.y1 });
+  return { x0: a.x, x1: c.x, y0: a.y, y1: c.y };
 }
 
 const unionBox = (bs) => ({
@@ -150,6 +161,23 @@ function pointToFit() {
 function revealNamed(ids) {
   if (!gesture && pointers.size === 0 && !menu) ensureVisible(ids);
 }
+
+/** スマホからの操作で出た言葉が、この画面の外にあるとき: 画面は動かさずに、「全体を表示」のボタンと知らせで伝える */
+let offTold = -1e9;
+function noticeOffscreen(ids) {
+  const safe = safeArea();
+  const out = ids.map(byId).filter(Boolean).map(toScreen).filter((p) => p.x < safe.x0 || p.x > safe.x1 || p.y < safe.y0 || p.y > safe.y1);
+  if (!out.length) return;
+  $('#fit-btn').classList.add('peek');
+  if (performance.now() - offTold < 8000) return; // 続けて出たときは、ボタンだけ
+  offTold = performance.now();
+  const p = out[0];
+  const side = p.y > safe.y1 ? '下' : p.y < safe.y0 ? '上' : p.x < safe.x0 ? '左' : '右';
+  toast(`スマホから出た言葉が、画面の${side}の外にあります。右上の「全体を表示」で見られます`, 4200);
+}
+
+/** その言葉の丸が、ボタンや帯に隠れずに画面に入っているか */
+const onScreen = (n) => { const p = toScreen(n); return p.x > 30 && p.x < innerWidth - 30 && p.y > 60 && p.y < innerHeight - 110; };
 
 // ---------- geometry ----------
 function pathLength(pts) {
@@ -236,6 +264,26 @@ function freeSpot(p, selfId, minD = 114) {
     }
   }
   return p;
+}
+
+/** 丸だけでなく、その下の名前・説明までが、ほかの言葉（とその名前）に重ならない、いちばん近い位置を探す */
+function freeBoxSpot(p, probe) {
+  const boxes = state.nodes.map(worldBox);
+  const ok = (q) => {
+    const b = worldBox({ ...probe, x: q.x, y: q.y });
+    return boxes.every((o) => b.x0 >= o.x1 || b.x1 <= o.x0 || b.y0 >= o.y1 || b.y1 <= o.y0);
+  };
+  if (ok(p)) return p;
+  for (let r = 20; r < 520; r += 20) {
+    const steps = Math.max(10, Math.round(r / 10));
+    const a0 = Math.random() * Math.PI * 2;
+    for (let i = 0; i < steps; i++) {
+      const a = a0 + (i / steps) * Math.PI * 2;
+      const q = { x: p.x + Math.cos(a) * r, y: p.y + Math.sin(a) * r };
+      if (ok(q)) return q;
+    }
+  }
+  return freeSpot(p, null, 124); // こみ合っていて見つからないときは、丸どうしが重ならない所
 }
 
 /** ノードの周りで、いちばん空いている方角 */
@@ -395,12 +443,17 @@ function updateChrome() {
   if (!state.nodes.length) hint = '';
   else if (!flags.deepened) hint = '気になるものをタップすると、もっと具体的に';
   else if (!flags.related) hint = 'ぐるっと囲む・線でつなぐ で組み合わせてみよう';
-  else if (!flags.pressed) hint = '長押しで、まわりと混ぜる・ひとこと指示もできます';
+  else if (!flags.pressed) hint = '長押しで、まわりと混ぜる・ひとこと指示・消す もできます';
   else if (!flags.crystallized) hint = '「キッカケにする」で、AIへの最初のひとことに';
   $('#hint').textContent = hint;
   $('#theme').hidden = !state.theme;
   $('#theme-text').textContent = state.theme;
-  $('#theme-start').hidden = state.nodes.length > 0 || !!state.theme || !!menu; // 何もない画面にだけ出す
+  // テーマを書く入口: 何もない画面ではまんなかに大きく、言葉が出たあとは上の帯（テーマが出る場所）に小さく残す
+  const ts = $('#theme-start');
+  const mini = state.nodes.length > 0;
+  ts.hidden = !!state.theme || !!menu;
+  ts.classList.toggle('mini', mini);
+  $('#theme-start-text').textContent = mini ? '考えたいことを書く' : '考えたいことを、ひとこと書いて始める';
 }
 
 // ---------- persistence / history ----------
@@ -463,6 +516,7 @@ function undo() {
   s.theme = s.theme || '';
   Object.assign(state, s);
   render();
+  if (state.nodes.length && !state.nodes.some(onScreen)) fitView(); // 「まっさら」を戻したときなど、戻った言葉が1つも画面にないなら全体を映す
   save();
 }
 
@@ -512,7 +566,7 @@ function spawn(worldPts, mood, chipAt, reveal = true) {
   });
   render();
   const chipW = toWorld(chipAt); // 画面が動いても、なぞった場所に気分の札を出す
-  if (reveal) ensureVisible(ids);
+  if (reveal) ensureVisible(ids); else noticeOffscreen(ids);
   showMood(mood, toScreen(chipW));
   brain.spawn({ mood: mood.words, flavor: mood.flavor || '', domain: pickDomain(mood), domains: mood.domains, avoid: names(), n: ids.length, theme: state.theme }, filler(ids))
     .catch((e) => console.warn(e))
@@ -540,7 +594,7 @@ function grow(node, n, run) {
   busy.add(node.id);
   render();
   const reveal = !remoteAct; // スマホからの操作では、大きな画面を動かさない（なぞったときと同じ）
-  if (reveal) ensureVisible(ids);
+  if (reveal) ensureVisible(ids); else noticeOffscreen(ids);
   run(filler(ids))
     .catch((e) => console.warn(e))
     .finally(() => { busy.delete(node.id); settle(ids); if (reveal) revealNamed(ids); });
@@ -622,6 +676,7 @@ function remake(node) {
   const members = group ? group.members.map(byId).filter(Boolean) : [];
   const near = around(node, id).map((n) => n.name);
   const avoid = names();
+  const reveal = !remoteAct;
   node.pending = true;
   busy.add(id);
   render();
@@ -634,6 +689,7 @@ function remake(node) {
     if (cur?.pending) Object.assign(cur, { emoji: item.emoji, name: item.name, desc: item.desc, pending: false });
     render();
     save();
+    if (reveal) revealNamed([id]); // 名前や説明が長くなって、画面のはしで切れることがある
   });
 }
 
@@ -672,10 +728,11 @@ function spawnFromAround(wp) {
     return n.id;
   });
   render();
-  if (!remoteAct) ensureVisible(ids);
+  const reveal = !remoteAct;
+  if (reveal) ensureVisible(ids); else noticeOffscreen(ids);
   brain.guide({ text: '', around: near.map((n) => n.name), avoid: names(), n: ids.length, theme: state.theme }, filler(ids))
     .catch((e) => console.warn(e))
-    .finally(() => settle(ids));
+    .finally(() => { settle(ids); if (reveal) revealNamed(ids); });
 }
 
 function fuse(members) {
@@ -687,16 +744,49 @@ function fuse(members) {
   const hx = members.reduce((s, m) => s + Math.cos(m.hue * Math.PI / 180), 0);
   const hy = members.reduce((s, m) => s + Math.sin(m.hue * Math.PI / 180), 0);
   const hue = Math.round((Math.atan2(hy, hx) * 180 / Math.PI + 360) % 360);
-  const q = freeSpot({ x: cx, y: cy }, null, 124);
+  // アイデアの名前と説明は丸の下に広く出る。もとの言葉にかぶさらない所に置く
+  const q = freeBoxSpot({ x: cx, y: cy }, { kind: 'fusion', pending: true, name: '' });
   const n = { id: newId('n'), x: q.x, y: q.y, kind: 'fusion', hue, pending: true, emoji: '', name: '' };
   state.nodes.push(n);
   state.groups.push({ id: newId('g'), members: members.map((m) => m.id), child: n.id });
   render();
-  if (!remoteAct) ensureVisible([n.id]);
+  const reveal = !remoteAct;
+  if (reveal) ensureVisible([n.id]); else noticeOffscreen([n.id]);
   brain.fuse({ members: members.map((m) => ({ name: m.name, emoji: m.emoji })), theme: state.theme })
     .then((item) => filler([n.id])(item))
     .catch((e) => console.warn(e))
-    .finally(() => settle([n.id]));
+    .finally(() => { settle([n.id]); if (reveal) revealNamed([n.id]); }); // 名前と説明が入ったあとで、全部が見える所まで寄せる
+}
+
+/** 消すときに一緒に消えるもの: その言葉の先（子・孫）と、材料が1つになってしまう囲みのアイデア */
+function removalSet(node) {
+  const gone = new Set([node.id]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const n of state.nodes) if (!gone.has(n.id) && n.parent && gone.has(n.parent)) { gone.add(n.id); grew = true; }
+    for (const g of state.groups) {
+      if (gone.has(g.child) || !g.members.some((m) => gone.has(m))) continue;
+      if (g.members.filter((m) => !gone.has(m)).length < 2) { gone.add(g.child); grew = true; }
+    }
+  }
+  return gone;
+}
+
+/** 長押し →「消す」: その言葉と、その先を消す（「もどす」で戻せる） */
+function removeNode(node) {
+  const gone = removalSet(node);
+  pushHistory();
+  const themeGone = !!state.theme && state.nodes.some((n) => gone.has(n.id) && n.kind === 'note' && !n.parent && n.name === state.theme);
+  state.nodes = state.nodes.filter((n) => !gone.has(n.id));
+  state.links = state.links.filter((l) => !gone.has(l.a) && !gone.has(l.b));
+  state.groups = state.groups.filter((g) => !gone.has(g.child)).map((g) => ({ ...g, members: g.members.filter((m) => !gone.has(m)) }));
+  if (themeGone) state.theme = ''; // テーマを書いたひとことを消したら、テーマも外す
+  for (const id of gone) busy.delete(id);
+  render();
+  save();
+  const label = [...node.name].length > 12 ? `${[...node.name].slice(0, 12).join('')}…` : node.name;
+  const more = gone.size - 1;
+  toast(`「${label}」${more ? `と、その先の${more}つ` : ''}を消しました${themeGone ? '。テーマも外しました' : ''}（「もどす」で元に戻せます）`, 4200);
 }
 
 function connect(list) {
@@ -975,6 +1065,11 @@ function openMenu(node, sp, viaButton = false) {
   $('#menu-remake').hidden = !node || isNote;
   $('#menu-remake').querySelector('b').textContent = fusion ? '別のアイデアに作り直す' : near.length ? 'まわりに合わせて作り直す' : '別の言葉に作り直す';
   $('#menu-here').hidden = !!node || !near.length;
+  $('#menu-remove').hidden = !node;
+  if (node) {
+    const more = removalSet(node).size - 1; // 一緒に消える、その先の言葉の数
+    $('#menu-remove').querySelector('b').textContent = `${isNote ? 'このひとこと' : fusion ? 'このアイデア' : 'この言葉'}${more ? `と、その先の${more}つ` : ''}を消す`;
+  }
   $('#menu-form-label').textContent = node ? 'ひとこと指示して深める' : viaButton ? 'ひとこと書くと、その話題の言葉が出ます' : 'ひとこと書いて、ここに出す';
   const input = $('#menu-text');
   input.value = '';
@@ -1012,6 +1107,7 @@ $('#menu-text').addEventListener('focus', () => { if (coarse) menuBox.classList.
 $('#menu-around').addEventListener('click', () => { const n = menu?.id && byId(menu.id); closeMenu(); if (!n) return; if (padClient) sendAct({ type: 'around', node: n.id }); else deepenAround(n); });
 $('#menu-remake').addEventListener('click', () => { const n = menu?.id && byId(menu.id); closeMenu(); if (!n) return; if (padClient) sendAct({ type: 'remake', node: n.id }); else remake(n); });
 $('#menu-here').addEventListener('click', () => { const m = menu; closeMenu(); if (!m) return; if (padClient) sendAct({ type: 'here', wp: m.wp }); else spawnFromAround(m.wp); });
+$('#menu-remove').addEventListener('click', () => { const n = menu?.id && byId(menu.id); closeMenu(); if (!n) return; if (padClient) sendAct({ type: 'remove', node: n.id }); else removeNode(n); });
 $('#menu-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const text = [...$('#menu-text').value.replace(/\s+/g, ' ').trim()].slice(0, 40).join('');
@@ -1021,7 +1117,7 @@ $('#menu-form').addEventListener('submit', (e) => {
   if (padClient) sendAct({ type: 'guide', node: n ? n.id : null, wp: m.wp, text });
   else if (n) guideNode(n, text); else guideAt(m.wp, text);
 });
-// 何もない画面のボタン: まんなかに、テーマを書く欄を開く（何もない所を長押ししたときと同じ欄）
+// 「考えたいことを書く」のボタン: まんなかに、テーマを書く欄を開く（何もない所を長押ししたときと同じ欄）。言葉が出たあとも、テーマを書くまでは上の帯に残る
 $('#theme-start').addEventListener('click', () => openMenu(null, { x: innerWidth / 2, y: innerHeight * 0.46 }, true));
 $('#theme').addEventListener('click', () => {
   if (padClient) return sendAct({ type: 'themeOff' });
@@ -1098,15 +1194,34 @@ function summarize() {
 const promptTail = (text) => `\n\n${text}\n\nこのイメージをヒントに、最初の一歩を一緒に考えてください。\nまず、私の好みや状況を知るための質問を2〜3個してください。`;
 let crystalRun = 0;
 let crystalVariant = 0; // 「別の案にする」を押した回数
+// 最後にできた依頼文（書きかえたあとの中身）。キャンバスが変わるまでは、カードを開き直しても同じ文を出す
+let lastCrystal = null; // { sig, title, prompt }
+let crystalSig = ''; // いま作っている文が、どのキャンバスのものか
+const crystalSigOf = (text) => `${padClient ? padClient.mode : brain.mode}|${text}`;
+function keepCrystal() {
+  lastCrystal = { sig: crystalSig, title: $('#result-title').textContent, prompt: $('#result-prompt').value };
+}
 async function crystallize(again = false) {
   const { text, names: top, fusions: made, parents, asks, touched } = summarize();
   if (top.length < 2) return;
-  const run = ++crystalRun;
-  crystalVariant = again ? crystalVariant + 1 : 0;
-  flags.crystallized = true;
-  $('#go-btn').classList.remove('nudge');
   const title = $('#result-title');
   const box = $('#result-prompt');
+  if (!again && lastCrystal?.sig === crystalSigOf(text)) {
+    // キャンバスはそのまま → さっきの文（書きかえた分もふくめて）をそのまま出す。作り直すのは「別の案にする」
+    crystalRun++;
+    title.classList.remove('thinking');
+    title.textContent = lastCrystal.title;
+    box.value = lastCrystal.prompt;
+    syncLinks();
+    openOverlay('#result');
+    return;
+  }
+  const run = ++crystalRun;
+  crystalVariant = again ? crystalVariant + 1 : 0;
+  crystalSig = crystalSigOf(text);
+  lastCrystal = null;
+  flags.crystallized = true;
+  $('#go-btn').classList.remove('nudge');
   title.textContent = 'まとめています…';
   title.classList.add('thinking');
   const tail = promptTail(text);
@@ -1120,8 +1235,40 @@ async function crystallize(again = false) {
   title.classList.remove('thinking');
   title.textContent = res.title;
   box.value = `${res.wish}${tail}`;
+  keepCrystal();
   syncLinks();
   save();
+}
+
+/** 言葉の一覧: AIへの頼みごとを抜いた、キャンバスの中身だけ。チャットやメモにそのまま貼れる箇条書き */
+function outline() {
+  const ns = state.nodes.filter((n) => !n.pending);
+  const has = new Set(ns.map((n) => n.id));
+  const made = new Set(state.groups.map((g) => g.child));
+  const label = (n) => (n.kind === 'note' ? `💬 ${n.name}` : n.name);
+  const walk = (n, depth, out) => {
+    out.push(`${'  '.repeat(depth)}- ${label(n)}`);
+    if (depth < 12) for (const k of ns) if (k.parent === n.id) walk(k, depth + 1, out);
+    return out;
+  };
+  const words = ns.filter((n) => !made.has(n.id) && !(n.parent && has.has(n.parent))).flatMap((n) => walk(n, 0, []));
+  const ideas = state.groups.flatMap((g) => {
+    const c = ns.find((n) => n.id === g.child);
+    const ms = g.members.map((id) => ns.find((n) => n.id === id)).filter(Boolean);
+    if (!c || !ms.length) return [];
+    const kids = ns.filter((k) => k.parent === c.id).flatMap((k) => walk(k, 1, []));
+    return [`- ${c.name}（${ms.map((m) => m.name).join(' × ')}）${c.desc ? `：${c.desc}` : ''}`, ...kids];
+  });
+  const ties = state.links.filter((l) => !l.pending).map((l) => {
+    const a = ns.find((n) => n.id === l.a), b = ns.find((n) => n.id === l.b);
+    return a && b ? `- ${relationText(a.name, b.name, l.label)}` : null;
+  }).filter(Boolean);
+  const parts = [];
+  if (state.theme) parts.push(`テーマ：${state.theme}`);
+  if (words.length) parts.push(`■ 出た言葉\n${words.join('\n')}`);
+  if (ideas.length) parts.push(`■ 組み合わせたアイデア\n${ideas.join('\n')}`);
+  if (ties.length) parts.push(`■ つながり\n${ties.join('\n')}`);
+  return parts.join('\n\n');
 }
 
 function syncLinks() {
@@ -1130,15 +1277,28 @@ function syncLinks() {
   $('#open-chatgpt').href = `https://chatgpt.com/?q=${q}`;
 }
 
-async function copyPrompt() {
-  const box = $('#result-prompt');
+async function copyText(text) {
   try {
-    await navigator.clipboard.writeText(box.value);
+    await navigator.clipboard.writeText(text);
   } catch {
-    box.select();
+    // 古いブラウザや、http で開いたスマホ: 見えない欄に入れてコピーする
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:0;top:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
     document.execCommand('copy');
+    ta.remove();
   }
+}
+async function copyPrompt() {
+  await copyText($('#result-prompt').value);
   toast('コピーしました。お好きなAIに貼りつけてどうぞ');
+}
+async function copyOutline() {
+  await copyText(outline());
+  toast('言葉の一覧をコピーしました。チャットやメモに貼れます');
 }
 
 // ---------- overlays / AI UI ----------
@@ -1168,6 +1328,10 @@ let gpu = { ok: false };
 let builtin = 'unavailable'; // ブラウザ内蔵AIの状態
 let selectedModel = null;
 
+let loadAsked = null; // モバイル回線で「読み込む」を一度押した種類（もう一度押したら読み込む）
+/** モバイル回線だと分かるとき（分かるブラウザは一部だけ）。通信量の節約を選んでいるときも同じに扱う */
+const onMobileData = () => navigator.connection?.type === 'cellular' || navigator.connection?.saveData === true;
+const smallScreen = () => coarse || innerWidth < 700;
 let bridge = null; // MCPサーバーから開いたとき: つないだAIの様子
 const usable = (m) => !!m && (m.kind === 'remote' ? !!bridge?.mcp : m.kind === 'builtin' ? builtin !== 'unavailable' : gpu.ok);
 /** いちばん早く使える頭脳を選ぶ: 内蔵AI（ダウンロード不要）→ ダウンロード型 */
@@ -1213,7 +1377,20 @@ function renderModels() {
   const inUse = st.state === 'ready' && brain.modelKey === selectedModel;
   const loadBtn = $('#ai-load');
   loadBtn.disabled = !usable(sel) || st.state === 'loading';
-  loadBtn.textContent = st.state === 'loading' ? '準備中…' : inUse ? 'とじて、なぞってみる' : sel?.kind === 'remote' || (sel?.kind === 'builtin' && builtin === 'available') ? 'このAIを使う' : 'このAIを読み込む';
+  // ダウンロード型は、押す前に大きさを伝える。スマホではWi‑Fiをすすめ、モバイル回線と分かるときは一度たしかめる
+  const heavy = usable(sel) && sel.kind === 'webllm' && !inUse;
+  const mobile = onMobileData();
+  const sizeNote = $('#ai-size-note');
+  sizeNote.hidden = !heavy;
+  sizeNote.className = heavy && (mobile || smallScreen()) ? 'warning' : 'fine';
+  if (heavy) {
+    sizeNote.textContent = (mobile ? `いまはモバイル回線のようです。「${sel.label}」は${sel.size}をダウンロードします（初回だけ）。Wi‑Fi につないでからがおすすめです。`
+      : smallScreen() ? `「${sel.label}」は${sel.size}をダウンロードします（初回だけ）。Wi‑Fi につないでからがおすすめです。`
+      : `「${sel.label}」は${sel.size}をダウンロードします（初回だけ）。`) + '途中でやめたいときは、ここに出る「AIなしに戻す」を押してください。';
+  }
+  const askFirst = heavy && mobile && loadAsked !== selectedModel;
+  loadBtn.textContent = st.state === 'loading' ? '準備中…' : inUse ? 'とじて、なぞってみる' : sel?.kind === 'remote' || (sel?.kind === 'builtin' && builtin === 'available') ? 'このAIを使う'
+    : heavy && mobile && !askFirst ? `モバイル回線のまま読み込む（${sel.size}）` : 'このAIを読み込む';
   $('#ai-remote-note').hidden = !bridge?.mcp;
   $('#ai-own-link').hidden = !!bridge?.mcp;
   $('#ai-remote-note').textContent = !bridge?.mcp ? '' : brain.ai?.listening ? 'つないだAIが待ち受けています。なぞると、AIが考えた言葉が出ます。'
@@ -1273,6 +1450,12 @@ $('#ai-chip').addEventListener('click', () => {
 });
 $('#ai-load').addEventListener('click', () => {
   if (brain.status.state === 'ready' && brain.modelKey === selectedModel) return closeOverlay($('#ai-sheet')); // もう使っている → 閉じてキャンバスへ
+  // モバイル回線でダウンロード型を選んだとき: 1回目は注意を見せるだけ。もう一度押したら読み込む
+  if (modelByKey(selectedModel)?.kind === 'webllm' && onMobileData() && loadAsked !== selectedModel) {
+    loadAsked = selectedModel;
+    renderModels();
+    return toast('モバイル回線のようです。それでも読み込むときは、もう一度押してください', 4200);
+  }
   startLoad(selectedModel);
   renderModels();
 });
@@ -1284,6 +1467,7 @@ $('#reset-btn').addEventListener('click', () => (padClient ? sendAct({ type: 're
 $('#go-btn').addEventListener('click', () => crystallize(false));
 $('#again-btn').addEventListener('click', () => crystallize(true));
 $('#copy-btn').addEventListener('click', copyPrompt);
+$('#list-btn').addEventListener('click', copyOutline);
 $('#handoff-btn').addEventListener('click', async () => {
   try {
     const heard = await brain.handoff($('#result-title').textContent, $('#result-prompt').value);
@@ -1328,7 +1512,10 @@ brain.onFallback = (why) => {
     : why === 'timeout' ? 'AIの返事が間に合わなかったので、辞書の言葉を出しました'
     : 'AIにつながらなかったので、辞書の言葉を出しました');
 };
-$('#result-prompt').addEventListener('input', syncLinks);
+$('#result-prompt').addEventListener('input', () => {
+  syncLinks();
+  if (lastCrystal && !$('#result-title').classList.contains('thinking')) lastCrystal.prompt = $('#result-prompt').value; // 書きかえた分を覚えておく
+});
 $('#intro-seed').addEventListener('click', () => closeOverlay($('#intro')));
 $('#intro-ai').addEventListener('click', () => { closeOverlay($('#intro')); renderModels(); openOverlay('#ai-sheet'); });
 
@@ -1430,6 +1617,7 @@ function runRemote({ from, action: a }) {
     case 'around': return ready && node.kind !== 'note' && deepenAround(node);
     case 'remake': return ready && node.kind !== 'note' && remake(node);
     case 'here': return at && spawnFromAround(at);
+    case 'remove': return ready && !busy.has(node.id) && removeNode(node);
     case 'guide': {
       const text = [...String(a.text || '').replace(/\s+/g, ' ').trim()].slice(0, 40).join('');
       if (!text) return undefined;
@@ -1489,7 +1677,7 @@ async function joinAsPhone() {
   try { const r = await fetch('/api/hello', { cache: 'no-store' }); hello = r.ok ? await r.json() : null; } catch {}
   if (hello?.app !== 'kikkake' || !hello.pad) return false;
   const key = new URLSearchParams(location.search).get('k') || '';
-  padClient = { key, id: null, hue: 200, mode: 'seed', canUndo: false, synced: false, es: null, acted: -1e9, known: new Set() };
+  padClient = { key, id: null, hue: 200, mode: 'seed', canUndo: false, synced: false, es: null, acted: -1e9, known: new Set(), mine: new Set() };
   document.body.classList.add('pad-client');
   $('#intro-ai').hidden = true;
   $('#pad-link').hidden = true;
@@ -1514,6 +1702,7 @@ async function joinAsPhone() {
       $('#result-title').classList.remove('thinking');
       $('#result-title').textContent = String(r.title || '');
       $('#result-prompt').value = String(r.prompt || '');
+      keepCrystal();
       syncLinks();
     }
   });
@@ -1546,9 +1735,30 @@ function applySnapshot(s) {
   if (menu?.id && !byId(menu.id)) closeMenu();
   const fresh = padClient.synced && performance.now() - padClient.acted < 4000 ? state.nodes.filter((n) => !padClient.known.has(n.id)).map((n) => n.id) : [];
   padClient.known = new Set(state.nodes.map((n) => n.id));
+  // 自分の操作で生まれたもののうち、いま名前が入ったもの（名前や説明が長いと、はしで切れることがある）
+  for (const id of fresh) padClient.mine.add(id);
+  const named = [];
+  for (const id of padClient.mine) { const n = byId(id); if (!n || !n.pending) { padClient.mine.delete(id); if (n) named.push(id); } }
   render();
   if (fresh.length) ensureVisible(fresh); // 自分の操作で生まれたものが画面の外なら、そっと寄せる
-  if (!padClient.synced) { padClient.synced = true; if (state.nodes.length) fitView(); }
+  else if (named.length) revealNamed(named);
+  if (!padClient.synced) { padClient.synced = true; if (state.nodes.length) firstLook(); }
+}
+
+/** つないだ直後のスマホ: 全体を入れると小さくて読めないときは、読める大きさで、いちばん新しい言葉のあたりを映す */
+function firstLook() {
+  fitView();
+  if (view.s >= AUTO_MIN) return;
+  const last = state.nodes.at(-1);
+  const near = state.nodes.filter((n) => dist(n, last) < 260).slice(-6);
+  const cx = near.reduce((s, n) => s + n.x, 0) / near.length, cy = near.reduce((s, n) => s + n.y, 0) / near.length;
+  const safe = safeArea();
+  view.s = AUTO_MIN;
+  view.tx = (safe.x0 + safe.x1) / 2 - cx * view.s;
+  view.ty = (safe.y0 + safe.y1) / 2 - cy * view.s;
+  applyView(true);
+  $('#fit-btn').classList.add('peek');
+  toast('いちばん新しい言葉のあたりを映しています。全体は右上の「全体を表示」で。2本指で動かす・広げるもできます', 6000);
 }
 
 async function sendAct(action) {

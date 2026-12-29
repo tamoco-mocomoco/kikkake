@@ -50,7 +50,7 @@
   <div id="press" aria-hidden="true"></div>
   <div id="mood" aria-hidden="true"></div>
   <p id="hint" aria-live="polite"></p>
-  <button id="theme-start" class="theme-start" type="button" hidden><span aria-hidden="true">✏️</span>考えたいことを、ひとこと書いて始める</button>
+  <button id="theme-start" class="theme-start" type="button" hidden><span aria-hidden="true">✏️</span><span id="theme-start-text">考えたいことを、ひとこと書いて始める</span></button>
 
   <footer id="dock">
     <button id="undo-btn" class="dock-btn" type="button" disabled>
@@ -82,6 +82,7 @@
         <button class="menu-send" type="submit">出す</button>
       </form>
       <p id="menu-note" class="menu-note"></p>
+      <button id="menu-remove" class="menu-btn quiet" type="button"><span aria-hidden="true">🗑️</span><b>この言葉を消す</b></button>
     </div>
   </div>
 
@@ -111,7 +112,7 @@
         </li>
         <li class="wide">
           <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="24" cy="34" r="9" class="mv-fill"/><circle cx="24" cy="34" r="17" class="mv-ring"/><path d="M48 22h10M48 32h10M48 42h6" class="mv-line"/></svg>
-          <div><b>長押し</b><span>メニューが出る。まわりの言葉と混ぜる・作り直す・ひとこと指示する</span></div>
+          <div><b>長押し</b><span>メニューが出る。まわりの言葉と混ぜる・作り直す・ひとこと指示する・いらない言葉を消す。何もない所を長押しすると、考えたいことを書けます</span></div>
         </li>
         <li class="wide">
           <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="24" cy="26" r="7" class="mv-fill"/><circle cx="40" cy="38" r="7" class="mv-fill"/><path d="M8 50h14M8 50l5-5M8 50l5 5M56 14H42M56 14l-5-5M56 14l-5 5" class="mv-line"/></svg>
@@ -137,6 +138,7 @@
       <div id="model-list" class="model-list" role="radiogroup" aria-label="モデル"></div>
       <p id="ai-remote-note" class="lead small" hidden></p>
       <p id="ai-own-link" class="fine">Claude Code などを使っている人は、<a href="https://github.com/tamoco-mocomoco/kikkake#%E8%87%AA%E5%88%86%E3%81%AEai%E3%82%92%E3%81%A4%E3%81%AA%E3%81%90mcp" target="_blank" rel="noopener">自分のAIを頭脳としてつなぐ</a>こともできます。</p>
+      <p id="ai-size-note" class="fine" hidden></p>
       <div id="ai-progress" class="progress" hidden><div class="bar"><i></i></div><span></span></div>
       <div class="intro-actions">
         <button id="ai-load" class="primary" type="button">このAIを読み込む</button>
@@ -180,6 +182,7 @@
         <button id="copy-btn" class="primary" type="button">コピーする</button>
         <a id="open-claude" class="ghost" target="_blank" rel="noopener">Claudeで開く</a>
         <a id="open-chatgpt" class="ghost" target="_blank" rel="noopener">ChatGPTで開く</a>
+        <button id="list-btn" class="ghost wide" type="button">言葉の一覧だけコピー<small>頼みごとの文を抜いた箇条書き。チャットやメモ用</small></button>
         <button id="again-btn" class="link" type="button">別の案にする</button>
       </div>
     </div>

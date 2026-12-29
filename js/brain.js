@@ -687,8 +687,8 @@ export class Brain {
 
   /** 囲む → 1つの新しいアイデア */
   fuse({ members, theme = '' }) {
-    if (this.mode === 'remote') return this._askItems('fuse', { names: members.map((m) => m.name), theme }, 1, [], () => {}).then((got) => got[0] || seedFuse(members));
-    if (this.mode !== 'llm') return delay(450).then(() => seedFuse(members));
+    if (this.mode === 'remote') return this._askItems('fuse', { names: members.map((m) => m.name), theme }, 1, [], () => {}).then((got) => got[0] || seedFuse(members, theme));
+    if (this.mode !== 'llm') return delay(450).then(() => seedFuse(members, theme));
     return this._enqueue(async () => {
       try {
         const text = await this._chat(PROMPTS.fuse({ names: members.map((m) => m.name) }), { maxTokens: 70, onText: (t) => t.trimStart().includes('\n') });
@@ -696,7 +696,7 @@ export class Brain {
         const item = line && parseItem(line);
         if (item) return item;
       } catch (e) { console.warn('[kikkake] fuse fallback', e); }
-      return seedFuse(members);
+      return seedFuse(members, theme);
     });
   }
 

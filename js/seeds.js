@@ -525,7 +525,18 @@ const FUSE_ANY = [
   ['🧪', (a, b) => `${a}と${b}の実験`, (a, b) => `「${a}」に「${b}」をまぜたら何が起きるか試す。`, '何が起きたら成功？'],
 ].map(([emoji, name, lead, ask], i) => ({ id: `g${i}`, emoji, name, lead, ask }));
 
-export function seedFuse(members) {
+// テーマがあるときの形: お祭り・物語・図鑑のような見立てにせず、「2つを合わせた案」のままにする（テーマからそれない）
+const FUSE_THEMED = [
+  ['🤝', (a, b) => `${a}と${b}の合わせ技`, (a, b) => `「${a}」と「${b}」をひとつにまとめる案。`, 'どちらを先にする？'],
+  ['💡', (a, b) => `${a}×${b}の案`, (a, b) => `「${a}」に「${b}」を組みこんでみる。`, 'どこから手をつける？'],
+  ['🎀', (a, b) => `${a}つきの${b}`, (a, b) => `「${b}」に「${a}」をそえる。`, 'だれが喜びそう？'],
+  ['⏭️', (a, b) => `${a}のあとに${b}`, (a, b) => `「${a}」から「${b}」へつなげる流れ。`, 'つなぎ目に何を入れる？'],
+  ['🧩', (a, b) => `${a}と${b}のいいとこ取り`, (a, b) => `「${a}」と「${b}」の、いい所だけを合わせる。`, 'それぞれのいちばんいい所は？'],
+  ['⚖️', (a, b) => `${a}か${b}か`, (a, b) => `「${a}」と「${b}」、どちらが合うかをくらべる。`, '決め手は何？'],
+].map(([emoji, name, lead, ask], i) => ({ id: `h${i}`, emoji, name, lead, ask }));
+
+/** @param {string} [theme] テーマがあるときは、テーマからそれにくい形だけを使う */
+export function seedFuse(members, theme = '') {
   const chips = members.map((m) => CHIP_BY_NAME.get(m.name)).filter(Boolean);
   const things = members.filter((m) => !CHIP_BY_NAME.has(m.name)).map((m) => core(m.name));
   const extra = (rest) => rest.map((x) => `「${x}」`).join('');
@@ -545,11 +556,11 @@ export function seedFuse(members) {
 
   const [A, B] = things;
   const cands = [];
-  for (const p of FUSE_TYPED) {
+  if (!theme) for (const p of FUSE_TYPED) {
     if (p.ka === A.kind && p.kb === B.kind) cands.push({ p, a: A.text, b: B.text });
     else if (p.ka === B.kind && p.kb === A.kind) cands.push({ p, a: B.text, b: A.text });
   }
-  const any = FUSE_ANY.map((p) => (Math.random() < 0.5 ? { p, a: A.text, b: B.text } : { p, a: B.text, b: A.text }));
+  const any = (theme ? FUSE_THEMED : FUSE_ANY).map((p) => (Math.random() < 0.5 ? { p, a: A.text, b: B.text } : { p, a: B.text, b: A.text }));
   // まだ使っていない形を優先しつつ、種類に合う形が上位にあればそれを前に出す
   const order = freshFirst([...cands, ...any], (c) => c.p.id);
   const typedAt = order.slice(0, 8).findIndex((c) => cands.includes(c));
@@ -615,12 +626,19 @@ export function seedCrystal({ names = [], fusions = [], parents = {}, asks: want
   const attached = names.filter((n) => CHIP_BY_NAME.has(n) && handled.has(n)).map((n) => ({ chip: CHIP_BY_NAME.get(n), owner: ownerOf(n) }));
   const made = attached.find((x) => x.chip.cat === 'make' && x.owner);
   // 主役の候補: 囲んで生まれたアイデア → 「〜にする」をつけた言葉 → 手をかけた順。「別の案にする」のたびに次の候補へ
-  const cands = [...new Set([...fusions, made?.owner, ...plain].filter(Boolean))].slice(0, 5);
-  const subject = cands[variant % Math.max(cands.length, 1)] || names[0] || 'これ';
+  // テーマがあるときは、テーマが相談の中心。AIなしで囲んでできる名前は決まった型なので、主役にはせず、ヒントの側に回す
+  const fused = new Set(fusions);
+  const words = theme ? [...plain.filter((n) => !fused.has(n)), ...plain.filter((n) => fused.has(n))] : plain;
+  const cands = [...new Set((theme ? [made?.owner, ...words] : [...fusions, made?.owner, ...plain]).filter(Boolean))].slice(0, 5);
+  const pickAt = variant % Math.max(cands.length, 1);
+  const subject = cands[pickAt] || names[0] || 'これ';
   const chips = attached.filter((x) => x.owner === subject).map((x) => x.chip);
   // テーマ（何もない所に書いたひとこと）の下にある具体化は、全体の条件として扱う
   const global = attached.filter((x) => !x.owner).map((x) => x.chip);
-  const hints = plain.filter((n) => n !== subject).slice(0, 3);
+  // ヒント: テーマがあるときは、言葉を2つと、囲んでできたアイデアを1つ
+  const hints = theme
+    ? [...words.filter((n) => n !== subject && !fused.has(n)).slice(0, 2), ...words.filter((n) => n !== subject && fused.has(n)).slice(0, 1)]
+    : plain.filter((n) => n !== subject).slice(0, 3);
   const make = chips.find((c) => c.cat === 'make');
   const scene = [...chips, ...global].filter((c) => ['who', 'when', 'where', 'how', 'mood'].includes(c.cat)).slice(0, 3).map((c) => c.name);
   const shape = make ? null : global.find((c) => c.cat === 'make'); // テーマの下の「リストにする」など
@@ -629,11 +647,14 @@ export function seedCrystal({ names = [], fusions = [], parents = {}, asks: want
   const titles = make
     ? [`${subject}${make.particle}${make.name}`]
     : [`${subject}の最初の一歩`, `わたしの${subject}計画`, `${subject}から広がること`, `${subject}、はじめます`, `${subject}を形にする`];
-  const title = freshFirst(titles.filter((t) => len(t) <= 26), (x) => `k:${x.replace(subject, '')}`)[0] || [...subject].slice(0, 26).join('');
+  let title = freshFirst(titles.filter((t) => len(t) <= 26), (x) => `k:${x.replace(subject, '')}`)[0] || [...subject].slice(0, 26).join('');
   touch(`k:${title.replace(subject, '')}`);
+  // テーマがあるときの最初の案は、テーマそのものを題名にする（「別の案にする」では言葉からの題名に切りかわる）
+  if (theme && !make && pickAt === 0 && len(theme) <= 26) title = theme;
 
   const opening = make
     ? `「${subject}」${make.particle}${make.tai}たいです。`
+    : theme ? pick([`なかでも「${subject}」が気になっています。`, `「${subject}」を手がかりに考えたいです。`, `いまは「${subject}」にいちばん心が動いています。`])
     : pick([`「${subject}」というイメージが気になっています。`, `「${subject}」から何か始めてみたいです。`, `いま「${subject}」にいちばん心が動いています。`]);
   const dirs = wants.filter((w) => w !== theme).slice(-2); // テーマは先頭に書くので、くり返さない
   let wish = (theme ? `テーマは「${theme}」です。` : '') + opening;
@@ -691,9 +712,10 @@ const WORD_CUES = [
 const WILD_CUE = /逆|反対|ちがう|違う|別の|変な|へんな|意外|おもしろ|面白|ありえない/;
 // 条件の言い回し → 具体化の言葉（「もっと安く」→ お金をかけずに）
 const COND_CUES = [
-  [/安|お金|無料|節約/, 'お金をかけずに'], [/手軽|かんたん|簡単|気軽|スマホ/, 'スマホひとつで'], [/ゆっくり|のんびり/, 'ゆっくり'], [/こっそり|内緒/, 'こっそり'],
+  [/安|お金|無料|節約|予算|[0-9０-９千万]円|円(まで|以内|以下)/, 'お金をかけずに'], [/手軽|かんたん|簡単|気軽|スマホ/, 'スマホひとつで'], [/ゆっくり|のんびり/, 'ゆっくり'], [/こっそり|内緒/, 'こっそり'],
   [/みんな|大勢|巻きこ/, 'みんなを巻きこんで'], [/手づくり|手作り|自分で/, '手づくりで'], [/初心者|はじめて|初めて|ゼロ/, 'ゼロから'],
-  [/ひとり|一人|ソロ/, 'ひとりで'], [/子ども|子供|こども/, '子どもと'], [/家族/, '家族と'], [/友/, '友だちと'], [/ペット|犬|猫/, 'ペットと'],
+  // 「ひとり5000円」「一人あたり」「ひとり分」は、1人ぶんの量の話。ひとりでやる、という意味ではない
+  [/(?:ひとり|一人|ソロ)(?![\s　]*(?:[0-9０-９一二三四五六七八九十百千万数何]|あたり|当たり|当り|につき|ずつ|分|頭))/, 'ひとりで'], [/子ども|子供|こども/, '子どもと'], [/家族/, '家族と'], [/友/, '友だちと'], [/ペット|犬|猫/, 'ペットと'],
   [/祖父|祖母|おじいちゃん|おばあちゃん/, '祖父母と'], [/恋人|夫|妻|パートナー|大切な人/, '大切な人と'], [/近所/, 'ご近所さんと'],
   [/週末|休日|土日/, '今度の週末に'], [/朝/, '朝いちばんに'], [/夜/, '真夜中に'], [/雨/, '雨の日に'], [/短|すぐ|5分|すきま|スキマ/, '5分だけ'],
   [/毎日|習慣|続け/, '毎日すこしずつ'], [/仕事のあと|帰り/, '仕事のあとに'], [/家で|おうち|室内|インドア/, '家の中で'], [/オンライン|リモート|ネット/, 'オンラインで'],

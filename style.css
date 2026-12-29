@@ -201,6 +201,8 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
   transition: translate .1s, border-color .15s;
 }
 .theme-start[hidden] { display: none; }
+/* 言葉が出たあと: テーマが出る場所（上の帯）に小さく残す */
+.theme-start.mini { top: calc(58px + var(--safe-t)); height: 32px; padding: 0 12px 0 9px; font-size: 12px; gap: 5px; }
 .theme-start:hover { border-color: var(--ink); }
 .theme-start:active { translate: 0 2px; }
 
@@ -264,7 +266,7 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 }
 #toast.show { opacity: 1; translate: 0 0; }
 /* テーマが出ているときは、その下に出す（テーマについてのお知らせが、テーマを隠さないように） */
-.theme-chip:not([hidden]) ~ #toast { top: calc(98px + var(--safe-t)); }
+.theme-chip:not([hidden]) ~ #toast, .theme-start.mini:not([hidden]) ~ #toast { top: calc(98px + var(--safe-t)); }
 
 /* ---------- スマホをつなぐ ---------- */
 .icon-btn { position: relative; }
@@ -303,6 +305,10 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 .menu-btn span { font-size: 18px; line-height: 1; }
 .menu-btn:active:not(:disabled) { background: var(--paper-2); }
 .menu-btn:disabled { opacity: .4; cursor: default; }
+/* 消す: ほかのボタンより控えめに、いちばん下に置く */
+.menu-btn.quiet { min-height: 38px; border: 2px dashed var(--ink-soft); background: none; font-size: 13px; color: var(--ink-soft); }
+.menu-btn.quiet b { font-weight: 700; }
+.menu-btn.quiet span { font-size: 15px; }
 .menu-form { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
 .menu-form label { grid-column: 1 / -1; font-size: 12px; font-weight: 700; color: var(--ink-soft); }
 .menu-form input {
@@ -368,6 +374,7 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 .primary:disabled { background: #D9CDB7; color: var(--ink-soft); cursor: default; }
 .ghost { background: var(--card); }
 .ghost:active { background: var(--paper-2); }
+.ghost small { display: block; font-size: 11px; font-weight: 700; color: var(--ink-soft); }
 .link { font-size: 12px; font-weight: 700; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 3px; padding: 4px; }
 .fine { margin: 14px 0 0; font-size: 11px; line-height: 1.7; color: var(--ink-soft); }
 
@@ -406,6 +413,7 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 .result-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 12px; }
 .result-actions .primary { grid-column: 1 / -1; }
 .result-actions .link { grid-column: 1 / -1; justify-self: center; }
+.result-actions .wide { grid-column: 1 / -1; }
 
 @media (max-width: 380px) {
   .logo { font-size: 17px; }

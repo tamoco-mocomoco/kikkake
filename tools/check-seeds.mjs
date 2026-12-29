@@ -226,6 +226,33 @@ console.log('■ つなぐ・キッカケにする');
   const made = seedCrystal({ names: ['温泉', '物語にする', '卓球'], parents: { 物語にする: '温泉' }, touched: ['温泉', '物語にする'] });
   check(made.title === '温泉を物語にする', '言葉につけてタップした「〜にする」は、これまでどおり主役になる', made.title);
 }
+{
+  // テーマがあるとき: 囲んでできたアイデアを依頼文の主役にしない（贈り物の相談が「フェスを始めたい」にならない）
+  const theme = '父の定年退職祝いに何を贈るか';
+  const g = { names: ['サプライズとケーキのフェス', 'サプライズ', 'ケーキ', 'プレゼント', '晩酌'], fusions: ['サプライズとケーキのフェス'], asks: [theme, 'お酒が好きな父に'], theme, touched: ['サプライズ', 'ケーキ'] };
+  const first = seedCrystal(g);
+  check(first.title === theme && !first.wish.includes('「サプライズとケーキのフェス」から') && !first.wish.includes('「サプライズとケーキのフェス」という') && first.wish.includes('お酒が好きな父に'),
+    'テーマがあるとき、最初の案の題名はテーマで、囲んだアイデアを主役にしない', `${first.title}｜${first.wish}`);
+  check(first.wish.includes('「サプライズとケーキのフェス」') && first.wish.includes('もヒントに'), '囲んだアイデアは、ヒントとして残す', first.wish);
+  const free = seedCrystal({ ...g, theme: '', asks: [] });
+  check(free.title.includes('サプライズとケーキのフェス'), 'テーマがないときは、これまでどおり囲んだアイデアが主役', free.title);
+  // テーマがあるときの囲みは、お祭り・物語・図鑑のような見立てにしない
+  const shapes = new Set();
+  for (let i = 0; i < 80; i++) { const f = seedFuse([{ name: 'サプライズ' }, { name: 'ケーキ' }], theme); if (/フェス|物語|図鑑|喫茶|新聞|学校|ゲーム|アプリ|の旅|の日$|のうた|展$|の市$|部$|実験/.test(f.name)) shapes.add(f.name); }
+  check(shapes.size === 0, 'テーマがあるときに囲むと、「〜のフェス」「〜の物語」にならない', [...shapes].slice(0, 3).join(' / '));
+}
+{
+  // 「ひとり5000円」は1人ぶんの金額の話。「ひとりで」にしない
+  const lonely = new Set();
+  for (const text of ['予算はひとり5000円まで', '一人あたり3千円くらい', 'ひとり３０００円で', '一人につき2品', 'ひとり分の量で']) {
+    for (let i = 0; i < 20; i++) for (const o of seedGuide({ text, focus: '居酒屋', n: 3 })) if (o.name.includes('ひとりで')) lonely.add(`${text} → ${o.name}`);
+  }
+  check(lonely.size === 0, '「ひとり5000円」「一人あたり」から「ひとりで居酒屋」を出さない', [...lonely].slice(0, 2).join(' / '));
+  const budget = seedGuide({ text: '予算はひとり5000円まで', focus: '居酒屋', n: 3 }).map((o) => o.name);
+  check(budget.includes('お金をかけずに居酒屋'), '「予算」「〜円まで」は、お金の条件として読む', budget.join(' / '));
+  const solo = seedGuide({ text: 'ひとりで行ける', focus: '居酒屋', n: 3 }).map((o) => o.name);
+  check(solo.includes('ひとりで居酒屋'), '「ひとりで行ける」は、これまでどおり「ひとりで」と読む', solo.join(' / '));
+}
 
 // ---------- AIの答えを整える ----------
 console.log('■ AIの答えを整える');
