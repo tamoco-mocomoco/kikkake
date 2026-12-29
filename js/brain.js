@@ -94,7 +94,12 @@ const chat = (...turns) => turns.map((content, i) => ({ role: i % 2 ? 'assistant
 
 // お手本に出した言葉は、そのまま返ってきても採用しない
 const SHOT_WORDS = ['風鈴', 'スイカ割り', '花火大会', 'ランドセル', '放課後の教室', '弾き語りライブ', '夜のプレイリスト', 'ピアノの練習', 'スパイスカレー作り', 'キャンプのカレー', 'カレー屋めぐり', 'カレーの屋台', '激辛カレー選手権', 'カレー食べくらべ',
-  'ジグソーパズル', 'クッキー作り', '映画マラソン', '天体観測', 'ピアノ教室', '写真さんぽ', '近所の銭湯めぐり', '無料の足湯', 'おうちで入浴剤', '思い出スライド上映', '昔ながらの駄菓子屋'];
+  'ジグソーパズル', 'クッキー作り', '映画マラソン', '天体観測', 'ピアノ教室', '写真さんぽ', '近所の銭湯めぐり', '無料の足湯', 'おうちで入浴剤', '思い出スライド上映', '昔ながらの駄菓子屋', '縁日ごっこ'];
+
+// テーマつきで頼むときに、多めに頼む数（2にしても、足りない回は減らなかった）
+const SPARE = 1;
+// テーマつきで頼むときに、「使わない言葉」として渡す数（画面の新しいほうから）
+const AVOID_THEMED = 30;
 
 export const PROMPTS = {
   spawn: ({ mood, domain, avoid, n }) => chat(
@@ -113,7 +118,8 @@ ${RULES}
 
   // テーマを置いたあとのスワイプ。テーマを主役（リクエスト）にして、なぞった気分は味つけにとどめる。
   // 小さなAIは「気分: 空を見上げる・未来・夢」のように言葉が並ぶと、そちらに引っぱられる（「企画のネタ」に「ロケット開発」）。
-  // そこで気分は1語だけにして、数のあとに小さく添える。ぼんやりしたリクエストのお手本も1つ見せる
+  // そこで気分は1語だけにして、数のあとに小さく添える。ぼんやりしたリクエストのお手本も1つ見せる。
+  // お手本の数は、どれも3つにそろえる（「2つ（気分は「なつかしさ」）」のお手本があると、なつかしさのときに2つしか返さないことがある）
   themed: ({ theme, flavor = '', avoid, n }) => {
     const tail = (k, f) => `${k}つ${f ? `（気分は「${f}」）` : ''}`;
     return chat(
@@ -126,8 +132,8 @@ ${tail(3, 'あそび心')}`,
       '🧩 ジグソーパズル\n🍪 クッキー作り\n🎬 映画マラソン',
       `リクエスト: 何か新しい趣味を始めたい\n${tail(3, '夢')}`,
       '🔭 天体観測\n🎹 ピアノ教室\n📷 写真さんぽ',
-      `リクエスト: 文化祭の出し物を考えたい\n${tail(2, 'なつかしさ')}`,
-      '🎞️ 思い出スライド上映\n🍡 昔ながらの駄菓子屋',
+      `リクエスト: 文化祭の出し物を考えたい\n${tail(3, 'なつかしさ')}`,
+      '🎞️ 思い出スライド上映\n🍡 昔ながらの駄菓子屋\n🎪 縁日ごっこ',
       `リクエスト: ${theme}${avoid.length ? `\n使わない言葉: ${avoid.join('、')}` : ''}\n${tail(n, flavor)}`,
     );
   },
@@ -583,17 +589,29 @@ export class Brain {
   /** スワイプ → n個の連想 */
   spawn({ mood, flavor = '', domain, domains, avoid, n, theme = '' }, onItem) {
     const fill = (got) => {
+      // AIがテーマに答えたあとは、足りない分を辞書の言葉で埋めない。出た分だけ見せる
+      // （辞書ではテーマを読み切れず、「何か新しいことを始めたい」に「ハグ」のような関係のない言葉がまじる）
+      if (theme && got.length) return;
       const rest = seedSpawn(domains, n - got.length, [...avoid, ...got.map((g) => g.name)], theme, domain);
       rest.forEach(onItem);
     };
     if (this.mode === 'remote') return this._askItems('spawn', { mood, domain, theme, avoid: avoid.slice(-40) }, n, avoid, onItem).then(fill);
     if (this.mode !== 'llm') return delay(350).then(() => fill([]));
     return this._enqueue(async () => {
-      let got = [];
+      const got = [];
       try {
-        // テーマがあるときは、ジャンルの欄に入れるのではなく、長押しのひとこと指示と同じ「リクエスト」として頼む
-        const prompt = theme ? PROMPTS.themed({ theme, flavor, avoid: avoid.slice(-12), n }) : PROMPTS.spawn({ mood, domain, avoid: avoid.slice(-12), n });
-        got = await this._items(prompt, n, theme ? [...avoid, theme] : avoid, onItem, 30 * n);
+        if (theme) {
+          // テーマがあるときは、ジャンルの欄に入れるのではなく、長押しのひとこと指示と同じ「リクエスト」として頼む。
+          // 小さなAIは画面にもうある言葉をくり返すことがあり、その分は使えない。そこで1つ多めに頼んで先に出た分を使い
+          // （そろったら、そこで打ち切る）、それでも足りないときは、もう1回だけ頼み直す
+          for (let round = 0; round < 2 && got.length < n; round++) {
+            const need = n - got.length;
+            const skip = [...avoid, ...got.map((g) => g.name)];
+            got.push(...await this._items(PROMPTS.themed({ theme, flavor, avoid: skip.slice(-AVOID_THEMED), n: need + SPARE }), need, [...skip, theme], onItem, 30 * (need + SPARE)));
+          }
+        } else {
+          got.push(...await this._items(PROMPTS.spawn({ mood, domain, avoid: avoid.slice(-12), n }), n, avoid, onItem, 30 * n));
+        }
       } catch (e) { console.warn('[kikkake] spawn fallback', e); }
       fill(got);
     });

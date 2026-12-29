@@ -1,7 +1,7 @@
 // 「AIなし」の言葉の選び方（js/seeds.js）の点検: `node tools/check-seeds.mjs`
 // 何百回か出してみて、話題がばらけていないかを数える。`--show` をつけると、出た言葉の例も表示する。
 import { seedSpawn, seedDeepen, seedGuide, seedAround, seedCrystal, seedFuse, seedRelate, relationText, themeReadable, moodFromStroke, pickDomain } from '../js/seeds.js';
-import { cleanName, parseItem, wishForm, unquote, PROMPTS } from '../js/brain.js';
+import { cleanName, parseItem, wishForm, unquote, PROMPTS, Brain } from '../js/brain.js';
 import { CONCEPTS, WORDS } from '../js/lexicon.js';
 
 const show = process.argv.includes('--show');
@@ -257,6 +257,40 @@ console.log('■ AIの答えを整える');
     '文の全体を包むかっこだけを外す（文の先頭にある「〜」は残す）');
   const plain = PROMPTS.themed({ theme: '文化祭の出し物', avoid: [], n: 1 }).at(-1).content;
   check(plain === 'リクエスト: 文化祭の出し物\n1つ', 'タップでは、気分を添えずにテーマだけで頼む');
+}
+{
+  // お手本の答えの数は、頼んだ数と同じ3つにそろえる（数のちがうお手本があると、小さなAIがその数をまねる）
+  const shots = PROMPTS.themed({ theme: '文化祭の出し物', flavor: 'なつかしさ', avoid: [], n: 3 }).slice(0, -1);
+  const pairs = shots.filter((m) => m.role === 'assistant').map((m, i) => [shots[i * 2].content.split('\n').at(-1), m.content.split('\n').length]);
+  check(pairs.length === 3 && pairs.every(([ask, k]) => ask.startsWith('3つ') && k === 3), 'テーマつきのお手本は、どれも3つ頼んで3つ答える', pairs.map(([a, k]) => `${a}→${k}行`).join(' / '));
+
+  // AIがテーマに答えたあとは、足りない分を辞書の言葉で埋めない。rounds: AIが1回目・2回目…に返す答え
+  const run = async (theme, rounds) => {
+    const b = new Brain();
+    b.mode = 'llm';
+    const asks = [];
+    b._items = async (prompt, n, avoid, onItem) => {
+      asks.push({ n, tail: prompt.at(-1).content.split('\n').at(-1), avoid });
+      const answers = (rounds.shift() || []).slice(0, n);
+      answers.forEach(onItem);
+      return answers;
+    };
+    const out = [];
+    await b.spawn({ mood: 'ふりかえる・なつかしさ', flavor: 'なつかしさ', domain: '季節と行事', domains: ['季節と行事'], avoid: [], n: 3, theme }, (it) => out.push(it.name));
+    return { out, asks };
+  };
+  const two = [{ emoji: '🎤', name: 'カラオケ大会' }, { emoji: '🌱', name: '家庭菜園' }];
+  const short = await run('何か新しいことを始めたい', [two, []]);
+  check(short.out.join() === 'カラオケ大会,家庭菜園' && short.asks.length === 2, 'AIありでテーマがあるとき、AIの答えが足りなくても辞書の言葉をまぜない（頼み直しは1回まで）', short.out.join(' / '));
+  const again = await run('何か新しいことを始めたい', [two, [{ emoji: '🎨', name: '水彩画教室' }, { emoji: '🧶', name: '編み物教室' }]]);
+  check(again.out.join() === 'カラオケ大会,家庭菜園,水彩画教室' && again.asks[0].tail === '4つ（気分は「なつかしさ」）' && again.asks[1].n === 1 && again.asks[1].tail === '2つ（気分は「なつかしさ」）' && again.asks[1].avoid.includes('家庭菜園'),
+    'AIの答えが足りないときは、足りない数だけもう1回頼み直す（1つ多めに頼み、出た言葉は避ける）', again.asks.map((a) => a.tail).join(' → '));
+  const full = await run('何か新しいことを始めたい', [[...two, { emoji: '🎨', name: '水彩画教室' }]]);
+  check(full.out.length === 3 && full.asks.length === 1, 'AIの答えがそろったら、頼み直さない');
+  const none = await run('何か新しいことを始めたい', [[], []]);
+  check(none.out.length === 3 && none.asks.length === 2, 'AIが1つも答えられなかったときは、辞書の言葉で3つ出す（何も出ないままにしない）', none.out.join(' / '));
+  const plain = await run('', [two]);
+  check(plain.out.length === 3 && plain.out.slice(0, 2).join() === 'カラオケ大会,家庭菜園' && plain.asks.length === 1 && plain.asks[0].tail === '3つ', 'テーマがないときは、足りない分をなぞった気分の言葉で埋める', plain.out.join(' / '));
 }
 if (problems.length) { console.log(`\n直すところ ${problems.length}件`); process.exit(1); }
 console.log('\n問題なし');
