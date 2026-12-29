@@ -1,7 +1,7 @@
 // キッカケ: なぞる・タップ・囲む・つなぐ・長押し で連想を育てるキャンバス
 import { Brain, MODELS, modelByKey } from './brain.js?v=17';
 import { qrSvg } from './qr.js?v=17';
-import { moodFromStroke, pickDomain, relationText, themeReadable } from './seeds.js?v=17';
+import { moodFromStroke, pick, pickDomain, relationText, themeReadable } from './seeds.js?v=17';
 
 const $ = (s) => document.querySelector(s);
 const stage = $('#stage');
@@ -1096,7 +1096,8 @@ function openMenu(node, sp, viaButton = false) {
   $('#menu-form-label').textContent = node ? 'ひとこと指示して深める' : viaButton ? 'ひとこと書くと、その話題の言葉が出ます' : 'ひとこと書いて、ここに出す';
   const input = $('#menu-text');
   input.value = '';
-  input.placeholder = viaButton ? '例: 文化祭の出し物 / 週末の過ごし方' : !node ? '例: 冬にひとりで楽しめること' : isNote ? '例: 室内でできるもの' : '例: もっと安く / 子どもと行くなら';
+  // 例は1つずつ（2つ並べると、どの幅でも途中で切れる）。開くたびに入れかえる
+  input.placeholder = `例: ${pick(viaButton ? ['文化祭の出し物', '週末の過ごし方'] : !node ? ['冬に楽しめること', '行ってみたい場所'] : isNote ? ['室内でできるもの', '雨の日でもできる'] : ['もっと安く', '子どもと行くなら'])}`;
   $('#menu-note').textContent = (node ? '' : '書いたことはテーマになり、なぞったときもその話題から出ます。')
     + ((padClient ? padClient.mode : brain.mode) !== 'seed' ? '' : 'AIなしのときは、文の中の言葉やジャンルを手がかりにします。');
   for (const n of near) nodeEls.get(n.id)?.classList.add('near');
@@ -1225,11 +1226,12 @@ let lastCrystal = null; // { sig, title, prompt }
 let crystalSig = ''; // いま作っている文が、どのキャンバスのものか
 const crystalSigOf = (text) => `${padClient ? padClient.mode : brain.mode}|${text}`;
 function keepCrystal() {
-  lastCrystal = { sig: crystalSig, title: $('#result-title').textContent, prompt: $('#result-prompt').value };
+  lastCrystal = { sig: crystalSig, title: $('#result-title').textContent, prompt: $('#result-prompt').value, edited: false };
 }
 async function crystallize(again = false) {
   const { text, names: top, fusions: made, parents, asks, touched } = summarize();
   if (top.length < 2) return;
+  resetAgain();
   const title = $('#result-title');
   const box = $('#result-prompt');
   if (!again && lastCrystal?.sig === crystalSigOf(text)) {
@@ -1500,7 +1502,18 @@ $('#fit-btn').addEventListener('click', fitView);
 $('#undo-btn').addEventListener('click', () => (padClient ? sendAct({ type: 'undo' }) : undo()));
 $('#reset-btn').addEventListener('click', () => (padClient ? sendAct({ type: 'reset' }) : reset()));
 $('#go-btn').addEventListener('click', () => crystallize(false));
-$('#again-btn').addEventListener('click', () => crystallize(true));
+// 「別の案にする」: 書きかえた文があるときは、だまって消さずに一度たしかめる（もう一度押すと作り直す）
+let againAsked = false;
+const resetAgain = () => { againAsked = false; $('#again-btn').textContent = '別の案にする'; };
+$('#again-btn').addEventListener('click', () => {
+  if (lastCrystal?.edited && !againAsked) {
+    againAsked = true;
+    $('#again-btn').textContent = '書きかえた文を消して、別の案にする';
+    return toast('書きかえた文は消えます。それでも作り直すときは、もう一度押してください', 4200);
+  }
+  resetAgain();
+  crystallize(true);
+});
 $('#copy-btn').addEventListener('click', copyPrompt);
 $('#list-btn').addEventListener('click', copyOutline);
 $('#handoff-btn').addEventListener('click', async () => {
@@ -1549,7 +1562,7 @@ brain.onFallback = (why) => {
 };
 $('#result-prompt').addEventListener('input', () => {
   syncLinks();
-  if (lastCrystal && !$('#result-title').classList.contains('thinking')) lastCrystal.prompt = $('#result-prompt').value; // 書きかえた分を覚えておく
+  if (lastCrystal && !$('#result-title').classList.contains('thinking')) { lastCrystal.prompt = $('#result-prompt').value; lastCrystal.edited = true; } // 書きかえた分を覚えておく
 });
 $('#intro-seed').addEventListener('click', () => closeOverlay($('#intro')));
 $('#intro-ai').addEventListener('click', () => { closeOverlay($('#intro')); renderModels(); openOverlay('#ai-sheet'); });
@@ -1560,21 +1573,44 @@ const finite = (...xs) => xs.every((x) => typeof x === 'number' && Number.isFini
 
 // ―― 親（パソコンの画面）: スマホから届いた操作を実行し、画面の内容をスマホへ配る ――
 function startPadHost() {
-  padHost = { open: false, info: null, pick: 0, es: new EventSource(`/api/events?hid=${HID}`) };
+  padHost = { open: false, info: null, pick: 0, lost: false, es: new EventSource(`/api/events?hid=${HID}`) }; // lost: 親だったが、ほかのタブに移った
   $('#pad-btn').hidden = false;
   $('#pad-link').hidden = true;
   padHost.es.addEventListener('act', (e) => { try { runAct(JSON.parse(e.data)); } catch (err) { console.warn('[kikkake] act', err); } });
   padHost.es.addEventListener('pad', (e) => {
     const info = JSON.parse(e.data);
     const before = padHost.info?.phones || 0;
+    const wasHost = padHost.open;
     padHost.info = info;
     padHost.open = info.open && info.host === HID; // ほかのタブが親を引きついだら、こちらは降りる
+    if (!info.open) padHost.lost = false;
     if (padHost.open && info.phones > before) { toast('スマホがつながりました'); padSyncSoon(true); }
+    if (wasHost && info.open && !padHost.open) {
+      // だまって降りると、スマホの操作がこの画面に届かなくなった理由が分からない
+      padHost.lost = true;
+      toast('スマホの操作は、別のタブで開いたキッカケに届くようになりました。この画面に戻すときは「スマホをつなぐ」を押してください', 7000);
+    }
+    // 親を引きついだタブが閉じた → 前に親だったこの画面が、引きつぎ直す（少し待って、そのタブの読みこみ直しでないことを確かめる）
+    if (padHost.lost && info.open && !info.hostLive) {
+      clearTimeout(padHost.backTimer);
+      padHost.backTimer = setTimeout(async () => {
+        const now = await padInfoNow();
+        if (!padHost.lost || !now?.open || now.hostLive) return;
+        await openPad();
+        if (padHost.open) { padHost.lost = false; toast('スマホの操作が、この画面に戻りました', 4200); }
+      }, 2500);
+    }
     renderPad();
   });
-  // 読みこみ直したとき: すでに窓口が開いていれば、この画面が親を引きつぐ
-  fetch('/api/pad/info').then((r) => r.json()).then((info) => { if (info.open) openPad(); }).catch(() => {});
+  // 読みこみ直したとき: 窓口が開いていて、親の画面がいなければ、この画面が親を引きつぐ。
+  // ほかのタブが親をしているときは、だまって取り上げない（「スマホをつなぐ」を押したときだけ移る）
+  padInfoNow().then(async (info) => {
+    if (!info?.open) return;
+    if (info.hostLive) { await new Promise((r) => setTimeout(r, 1500)); info = await padInfoNow(); } // 読みこみ直しの直後は、前の画面がまだ残って見えることがある
+    if (info?.open && !info.hostLive) openPad(); else if (info) { padHost.info = info; renderPad(); }
+  });
 }
+const padInfoNow = () => fetch('/api/pad/info', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
 
 async function openPad() {
   try {
@@ -1583,6 +1619,7 @@ async function openPad() {
     if (!r.ok) throw new Error(info.error);
     padHost.info = info;
     padHost.open = true;
+    padHost.lost = false;
     padSyncSoon(true);
   } catch (e) {
     toast('スマホ用の窓口を開けませんでした');

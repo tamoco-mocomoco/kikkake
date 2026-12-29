@@ -204,8 +204,11 @@ async function main() {
   await post(port, '/api/pad/reply', { to: pid, data: { type: 'toast', text: 'やあ' } });
   await sleep(100);
   check('画面の変化と、親からの返事がスマホに届く', phone.join('').includes('貝がら') && phone.join('').includes('event: reply') && !phone.join('').includes('にせもの') && phone.join('').includes('やあ'));
+  check('親の画面が開いている間は、そう分かる', (await fetch(`${base(port)}/api/pad/info`).then((r) => r.json())).hostLive === true);
+  const seenBefore = other.join('').split('event: pad').length;
   hc.abort();
   await sleep(100);
+  check('親の画面が閉じたら、ほかの画面に知らせる（引きつぎ直せるように）', (await fetch(`${base(port)}/api/pad/info`).then((r) => r.json())).hostLive === false && other.join('').split('event: pad').length > seenBefore && other.join('').includes('"hostLive":false'), other.join('|').slice(-200));
   check('親の画面が閉じていれば、そう伝える', (await lanPost(`/api/pad/act?k=${key}`, { id: pid, action: { type: 'undo' } })).status === 503);
   const closed = (await post(port, '/api/pad/close', {})).body;
   await sleep(100);

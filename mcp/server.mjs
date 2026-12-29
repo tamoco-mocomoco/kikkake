@@ -310,7 +310,12 @@ async function onHttp(req, res) {
       res.hid = str(url.searchParams.get('hid'), 40); // どの画面（タブ）か。スマホの操作は「親」の画面にだけ届ける
       streams.add(res);
       const beat = setInterval(() => res.write(': ping\n\n'), 20000);
-      req.on('close', () => { clearInterval(beat); streams.delete(res); });
+      req.on('close', () => {
+        clearInterval(beat);
+        streams.delete(res);
+        // スマホの親だった画面が閉じた → ほかの画面に知らせる（前に親だった画面が、引きつぎ直せるように）
+        if (pad.server && res.hid && res.hid === pad.hostId) broadcast('pad', padInfo());
+      });
       return undefined;
     }
     if (req.method === 'POST' && p === '/api/ask') return handleAsk(await readBody(req), res);
@@ -384,6 +389,7 @@ function lanAddresses() {
 const padInfo = () => ({
   open: !!pad.server,
   host: pad.hostId,
+  hostLive: [...streams].some((res) => res.hid && res.hid === pad.hostId), // 親の画面が、いま開いているか
   urls: pad.server ? lanAddresses().map((ip) => `http://${ip}:${pad.port}/?k=${pad.key}`) : [],
   phones: pad.clients.size,
 });
