@@ -3,7 +3,7 @@
 //   builtin : ブラウザ内蔵AI (Chrome などの Prompt API)。ダウンロード不要でいちばん早い
 //   webllm  : WebLLM (WebGPU) でモデルをダウンロードして端末上で実行
 //   seed    : AIなし（辞書の言葉のネットワークをたどる。seeds.js / lexicon.js）
-import { seedSpawn, seedDeepen, seedFuse, seedRelate, seedCrystal, seedGuide, seedAround, seedRemake, emojiFor } from './seeds.js?v=15';
+import { seedSpawn, seedDeepen, seedFuse, seedRelate, seedCrystal, seedGuide, seedAround, seedRemake, emojiFor } from './seeds.js?v=16';
 
 const WEBLLM_URL = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm';
 const PARALLEL = 10; // モデルのダウンロード並列数（WebLLM標準の4より回線を使い切れる）
