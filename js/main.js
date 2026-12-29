@@ -154,7 +154,8 @@ function ensureVisible(ids) {
 /** 前からある言葉が画面の外へ出たことを、「全体を表示」のボタンで知らせる（自分で画面を動かすまで） */
 function pointToFit() {
   $('#fit-btn').classList.add('peek');
-  if (!flags.peeked) { flags.peeked = true; toast('前の言葉は、右上の「全体を表示」で見られます', 4200); }
+  // 一度だけの案内。ほかの知らせ（読み取れなかった・消した など）が出ている間は、上書きせずに次の機会に回す
+  if (!flags.peeked && !toastShowing()) { flags.peeked = true; toast('前の言葉は、右上の「全体を表示」で見られます', 4200); }
 }
 
 /** 名前が入ったあとで、もう一度おさまりを見る（なぞっている最中・指を置いている最中は動かさない） */
@@ -443,7 +444,7 @@ function updateChrome() {
   if (!state.nodes.length) hint = '';
   else if (!flags.deepened) hint = '気になるものをタップすると、もっと具体的に';
   else if (!flags.related) hint = 'ぐるっと囲む・線でつなぐ で組み合わせてみよう';
-  else if (!flags.pressed) hint = '長押しで、まわりと混ぜる・ひとこと指示・消す もできます';
+  else if (!flags.pressed) hint = '長押しで、混ぜる・ひとこと指示・消す もできます';
   else if (!flags.crystallized) hint = '「キッカケにする」で、AIへの最初のひとことに';
   $('#hint').textContent = hint;
   $('#theme').hidden = !state.theme;
@@ -495,8 +496,9 @@ function load() {
   } catch {}
 }
 
-function pushHistory() {
-  history.push(JSON.stringify(state));
+/** withView: 画面の位置と大きさも覚えておく（「まっさら」のように、画面ごと動かす操作の前） */
+function pushHistory(withView = false) {
+  history.push(JSON.stringify(withView ? { ...state, view: { ...view } } : state));
   if (history.length > 60) history.shift();
 }
 
@@ -514,9 +516,12 @@ function undo() {
   s.links = s.links.map((l) => (l.pending ? state.links.find((c) => c.id === l.id) : l)).filter((l) => l && ids.has(l.a) && ids.has(l.b));
   s.groups = s.groups.filter((g) => ids.has(g.child));
   s.theme = s.theme || '';
+  const was = s.view; // 「まっさら」の前の、画面の位置と大きさ
+  delete s.view;
   Object.assign(state, s);
+  if (was && finite(was.tx, was.ty, was.s)) { Object.assign(view, was); applyView(true); }
   render();
-  if (state.nodes.length && !state.nodes.some(onScreen)) fitView(); // 「まっさら」を戻したときなど、戻った言葉が1つも画面にないなら全体を映す
+  if (state.nodes.length && !state.nodes.some(onScreen)) fitView(); // 戻った言葉が1つも画面にないなら全体を映す
   save();
 }
 
@@ -666,10 +671,11 @@ function deepenAround(node) {
   grow(node, 3, (fill) => brain.around({ name: node.name, around: near.map((n) => n.name), lineage: lineageOf(node), avoid: names(), n: 3, theme: state.theme, asks: asksOf(node) }, fill));
 }
 
-/** 長押し →「作り直す」: 中身だけ入れかえる。囲んで生まれたアイデアは、同じ材料で別の案にする */
-function remake(node) {
+/** 長押し →「作り直す」: 中身だけ入れかえる。囲んで生まれたアイデアは、同じ材料で別の案にする
+ *  sameStep: 前の操作（材料の言葉を消した）の続きとして作り直す。「もどす」1回で、消す前に戻るようにする */
+function remake(node, sameStep = false) {
   if (busy.has(node.id)) return;
-  pushHistory();
+  if (!sameStep) pushHistory();
   const id = node.id;
   const before = { emoji: node.emoji, name: node.name, desc: node.desc };
   const group = state.groups.find((g) => g.child === id);
@@ -703,7 +709,7 @@ function guideAt(wp, text) {
   state.theme = text;
   grow(note, 4, (fill) => brain.guide({ text, around: near, avoid: names(), n: 4 }, fill));
   // AIなしは文の意味までは読めない。手がかりの言葉がなかったときは、だまって関係のない言葉を出さずに知らせる
-  if (brain.mode === 'seed' && !themeReadable(text)) toast('AIなしでは、この文から話題を選べませんでした。「旅」「料理」のような言葉を入れるか、AIありにすると、文のとおりに出ます', 6000);
+  if (brain.mode === 'seed' && !themeReadable(text)) tell('AIなしでは、この文から話題を選べませんでした。「旅」「料理」のような言葉を入れるか、AIありにすると、文のとおりに出ます', 6000);
 }
 
 /** 長押し → 言葉にひとこと: 指示のノードを子として置き、その先に出す */
@@ -748,6 +754,7 @@ function fuse(members) {
   const q = freeBoxSpot({ x: cx, y: cy }, { kind: 'fusion', pending: true, name: '' });
   const n = { id: newId('n'), x: q.x, y: q.y, kind: 'fusion', hue, pending: true, emoji: '', name: '' };
   state.nodes.push(n);
+  const made = members.map((m) => m.id).join();
   state.groups.push({ id: newId('g'), members: members.map((m) => m.id), child: n.id });
   render();
   const reveal = !remoteAct;
@@ -755,8 +762,17 @@ function fuse(members) {
   brain.fuse({ members: members.map((m) => ({ name: m.name, emoji: m.emoji })), theme: state.theme })
     .then((item) => filler([n.id])(item))
     .catch((e) => console.warn(e))
-    .finally(() => { settle([n.id]); if (reveal) revealNamed([n.id]); }); // 名前と説明が入ったあとで、全部が見える所まで寄せる
+    .finally(() => {
+      settle([n.id]);
+      if (reveal) revealNamed([n.id]); // 名前と説明が入ったあとで、全部が見える所まで寄せる
+      // 名前を考えている間に材料の言葉が消されていたら、残った材料で作り直す
+      const g = state.groups.find((x) => x.child === n.id), cur = byId(n.id);
+      if (g && cur && g.members.length >= 2 && g.members.join() !== made) remake(cur, true);
+    });
 }
+
+/** 「3つ」「12個」: 10から先は「つ」で数えない */
+const countOf = (n) => (n < 10 ? `${n}つ` : `${n}個`);
 
 /** 消すときに一緒に消えるもの: その言葉の先（子・孫）と、材料が1つになってしまう囲みのアイデア */
 function removalSet(node) {
@@ -776,6 +792,8 @@ function removalSet(node) {
 function removeNode(node) {
   const gone = removalSet(node);
   pushHistory();
+  // 材料が減っても2つ以上残る囲み: アイデアは残し、残った材料で作り直す（消した言葉が名前や説明に残らないように）
+  const shrunk = state.groups.filter((g) => !gone.has(g.child) && g.members.some((m) => gone.has(m))).map((g) => g.child);
   const themeGone = !!state.theme && state.nodes.some((n) => gone.has(n.id) && n.kind === 'note' && !n.parent && n.name === state.theme);
   state.nodes = state.nodes.filter((n) => !gone.has(n.id));
   state.links = state.links.filter((l) => !gone.has(l.a) && !gone.has(l.b));
@@ -784,9 +802,11 @@ function removeNode(node) {
   for (const id of gone) busy.delete(id);
   render();
   save();
+  const remade = shrunk.map(byId).filter((n) => n && !busy.has(n.id) && !n.pending); // 名前を考えている途中のアイデアは、fuse() が終わったときに作り直す
+  for (const n of remade) remake(n, true);
   const label = [...node.name].length > 12 ? `${[...node.name].slice(0, 12).join('')}…` : node.name;
   const more = gone.size - 1;
-  toast(`「${label}」${more ? `と、その先の${more}つ` : ''}を消しました${themeGone ? '。テーマも外しました' : ''}（「もどす」で元に戻せます）`, 4200);
+  tell(`「${label}」${more ? `と、その先の${countOf(more)}` : ''}を消しました${themeGone ? '。テーマも外しました' : ''}${remade.length ? '。囲んだアイデアは、残った言葉で作り直します' : ''}（「もどす」で元に戻せます）`, remade.length ? 5200 : 4200);
 }
 
 function connect(list) {
@@ -816,14 +836,14 @@ function moveNode(node, wp) {
 
 function reset() {
   if (!state.nodes.length) return;
-  pushHistory();
+  pushHistory(true);
   state.nodes = []; state.links = []; state.groups = []; state.theme = '';
   view.tx = 0; view.ty = 0; view.s = 1;
   $('#fit-btn').classList.remove('peek');
   applyView(true);
   render();
   save();
-  toast('まっさらにしました（「もどす」で元に戻せます）');
+  tell('まっさらにしました（「もどす」で元に戻せます）');
 }
 
 // ---------- gestures ----------
@@ -1067,8 +1087,11 @@ function openMenu(node, sp, viaButton = false) {
   $('#menu-here').hidden = !!node || !near.length;
   $('#menu-remove').hidden = !node;
   if (node) {
-    const more = removalSet(node).size - 1; // 一緒に消える、その先の言葉の数
-    $('#menu-remove').querySelector('b').textContent = `${isNote ? 'このひとこと' : fusion ? 'このアイデア' : 'この言葉'}${more ? `と、その先の${more}つ` : ''}を消す`;
+    const gone = removalSet(node);
+    const more = gone.size - 1; // 一緒に消える、その先の言葉の数
+    // 3つ以上を囲んだアイデアの材料を消すと、アイデアは残った材料で作り直される。押す前に分かるようにする
+    const reshape = state.groups.some((g) => !gone.has(g.child) && g.members.some((m) => gone.has(m)));
+    $('#menu-remove').querySelector('b').textContent = `${isNote ? 'このひとこと' : fusion ? 'このアイデア' : 'この言葉'}${more ? `と、その先の${countOf(more)}` : ''}を消す${reshape ? '（囲んだアイデアは作り直す）' : ''}`;
   }
   $('#menu-form-label').textContent = node ? 'ひとこと指示して深める' : viaButton ? 'ひとこと書くと、その話題の言葉が出ます' : 'ひとこと書いて、ここに出す';
   const input = $('#menu-text');
@@ -1128,7 +1151,7 @@ function clearTheme() {
   state.theme = '';
   render();
   save();
-  toast('テーマを外しました（「もどす」で元に戻せます）');
+  tell('テーマを外しました（「もどす」で元に戻せます）');
 }
 
 // ---------- キッカケにする ----------
@@ -1178,7 +1201,10 @@ function summarize() {
   const rank = (n) => (n.kind === 'fusion' ? 0 : linked.includes(n.id) ? 1 : touched.has(n.id) ? 2 : n.kind === 'child' ? 3 : 4) + (old(n) ? 5 : 0);
   const words = ns.filter((n) => n.kind !== 'note');
   const top = words.slice().sort((x, y) => rank(x) - rank(y)).map((n) => n.name);
-  const asks = ns.filter((n) => n.kind === 'note').map((n) => n.name); // 長押しで書いた指示
+  // 言葉につけた、ひとこと指示。何もない所に書いたひとこと（いまのテーマと、外した・書き直す前のテーマ）は入れない
+  // （入れると、前のテーマが「〜という方向で考えています」として頼む文に残る）
+  // テーマを書く前の言葉につけた指示も、前の話題のものなので入れない
+  const asks = ns.filter((n) => n.kind === 'note' && n.parent && !old(n)).map((n) => n.name);
   const made = words.filter((n) => n.kind === 'fusion' && !(old(n) && words.some((w) => !old(w)))).map((n) => n.name);
   // 言葉 → 親の言葉。ひとこと（テーマ・指示）は飛ばして、それをつけた言葉までさかのぼる
   const parents = {};
@@ -1315,11 +1341,20 @@ addEventListener('keydown', (e) => {
 });
 
 let toastTimer = 0;
+/** 操作の結果の知らせ。スマホからの操作なら、そのスマホにも同じ文を出す（手元の画面を見ているので） */
+function tell(msg, ms = 2600) {
+  toast(msg, ms);
+  if (remoteFrom?.id) replyTo(remoteFrom.id, { type: 'toast', text: msg, ms, note: true });
+}
+
+let toastUntil = 0; // いまの知らせが消える時刻
+const toastShowing = () => performance.now() < toastUntil;
 function toast(msg, ms = 2600) {
   const el = $('#toast');
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(toastTimer);
+  toastUntil = performance.now() + ms;
   toastTimer = setTimeout(() => el.classList.remove('show'), ms);
 }
 
@@ -1602,9 +1637,11 @@ const replyTo = (id, data) => postJson('/api/pad/reply', { to: id, data }).catch
 
 /** スマホから届いた操作を、この画面で実行する */
 let remoteAct = false; // 実行している間だけ true
+let remoteFrom = null; // いま実行している操作を送ってきたスマホ
 function runAct(msg) {
   remoteAct = true;
-  try { return runRemote(msg); } finally { remoteAct = false; }
+  remoteFrom = msg?.from || null;
+  try { return runRemote(msg); } finally { remoteAct = false; remoteFrom = null; }
 }
 
 function runRemote({ from, action: a }) {
@@ -1697,7 +1734,11 @@ async function joinAsPhone() {
   es.addEventListener('state', (e) => applySnapshot(JSON.parse(e.data)));
   es.addEventListener('reply', (e) => {
     const r = JSON.parse(e.data);
-    if (r.type === 'toast') { toast(String(r.text || '')); if (!$('#result').hidden && $('#result-title').classList.contains('thinking')) closeOverlay($('#result')); }
+    if (r.type === 'toast') {
+      toast(String(r.text || ''), finite(r.ms) ? clamp(r.ms, 1500, 8000) : undefined);
+      // note: 操作の結果の知らせ。それ以外（まとめられなかった など）は、開きかけた頼む文のカードを閉じる
+      if (!r.note && !$('#result').hidden && $('#result-title').classList.contains('thinking')) closeOverlay($('#result'));
+    }
     if (r.type === 'crystal' && !$('#result').hidden) {
       $('#result-title').classList.remove('thinking');
       $('#result-title').textContent = String(r.title || '');

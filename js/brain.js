@@ -190,6 +190,31 @@ ${RULES}
     `「${a}」と「${b}」`,
   ),
 
+  // テーマがあるとき: テーマについての相談として書く（囲んでできたアイデアの話にそれない）
+  crystallizeThemed: ({ summary, theme }) => chat(
+    `ある人が、あるテーマについて考えながら、頭に浮かべたイメージの断片があります。そのテーマについて、その人がAIアシスタントに相談したいことを1つ書いてください。
+テーマからそれないこと。イメージの断片は、テーマを考えるための材料として使います。
+
+出力は2行だけ。
+1行目: タイトル（20文字以内）
+2行目: 「〜したいです。」で終わる、テーマについてやりたいことの説明（80文字以内）
+
+テーマ: 友だちの誕生日プレゼント
+
+イメージの断片:
+【テーマ】
+・友だちの誕生日プレゼント
+
+【いま頭に浮かんでいるイメージ】
+・手紙
+・写真（→ アルバム）
+
+【組み合わせて生まれたアイデア】
+・手紙 × アルバム → 思い出ブック：写真にひとことを添えた一冊`,
+    '友だちへの誕生日プレゼント選び\n友だちの誕生日プレゼントとして、写真と手紙をまとめた思い出ブックを贈る準備を進めたいです。',
+    `テーマ: ${theme}\n\nイメージの断片:\n${summary}`,
+  ),
+
   crystallize: ({ summary }) => chat(
     `ある人が頭に浮かべたイメージの断片から、その人がAIアシスタントと一緒にやってみると楽しそうなことを1つ提案してください。
 
@@ -637,6 +662,9 @@ export class Brain {
   /** 長押しのひとこと指示 → n個。text が空なら、近くの言葉だけを手がかりにする */
   guide({ text = '', focus = null, around = [], lineage = [], avoid, n, theme = '' }, onItem) {
     const fill = (got) => {
+      // AIがひとことに答えたあとは、足りない分を辞書の言葉で埋めない（spawn と同じ。辞書では文を読み切れず、
+      // 「新商品のキャッチコピー」に「キャッチ」（ボールを受ける）のような関係のない言葉がまじる）
+      if (text && got.length) return;
       const rest = seedGuide({ text, focus, around, lineage, n: n - got.length, avoid: [...avoid, ...got.map((g) => g.name)] });
       rest.forEach(onItem);
     };
@@ -718,24 +746,29 @@ export class Brain {
   /** キッカケにする → タイトルと「やりたいこと」 */
   crystallize({ summary, names, fusions = [], parents = {}, asks = [], theme = '', variant = 0, touched = [] }) {
     const fallback = () => seedCrystal({ names, fusions, parents, asks, theme, variant, touched });
+    // テーマがあるとき: 文の頭でテーマを伝え、最初の案の題名はテーマにする（AIなしと同じ形。「別の案にする」からは、AIのつけた題名）
+    const themed = ({ title, wish }) => (!theme ? { title, wish } : {
+      title: variant === 0 && [...theme].length <= 26 ? theme : title,
+      wish: wish.includes(theme) ? wish : `テーマは「${theme}」です。${wish}`,
+    });
     if (this.mode === 'remote' && names.length) {
       return this._ask('crystallize', { summary }).then((res) => {
         const title = cleanName(String(res?.title || ''), 26);
         const wish = String(res?.wish || '').trim().slice(0, 160);
-        return title && wish.length >= 8 ? { title, wish } : fallback();
+        return title && wish.length >= 8 ? themed({ title, wish }) : fallback();
       });
     }
     if (this.mode !== 'llm' || !names.length) return delay(400).then(fallback);
     return this._enqueue(async () => {
       try {
-        const text = await this._chat(PROMPTS.crystallize({ summary }), { maxTokens: 140, temperature: 0.8 });
+        const text = await this._chat(theme ? PROMPTS.crystallizeThemed({ summary, theme }) : PROMPTS.crystallize({ summary }), { maxTokens: 140, temperature: 0.8 });
         const lines = text.split('\n').map((l) => l.replace(/^\s*(タイトル|1行目|2行目|説明|提案)\s*[:：]\s*/, '').trim()).filter(Boolean);
         const title = cleanName(lines[0] || '', 26);
         let wish = unquote((lines[1] || '').trim());
         wish = wishForm(wish);
         if (title && wish.length >= 8) {
           if (wish.length > 140) wish = wish.slice(0, 140);
-          return { title, wish };
+          return themed({ title, wish });
         }
       } catch (e) { console.warn('[kikkake] crystallize fallback', e); }
       return fallback();
@@ -751,7 +784,8 @@ function unquote(text) {
 }
 
 function wishForm(wish) {
-  return /たいです[。！!]?$/.test(wish) ? wish : wish.replace(/ます[。！!]?$/, 'たいです。');
+  // 「〜を探しています。」は、そのままで頼みごとの文になる（「探していたいです。」にしない）
+  return /たいです[。！!]?$/.test(wish) ? wish : wish.replace(/(?<!てい)ます[。！!]?$/, 'たいです。');
 }
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -319,5 +319,108 @@ console.log('■ AIの答えを整える');
   const plain = await run('', [two]);
   check(plain.out.length === 3 && plain.out.slice(0, 2).join() === 'カラオケ大会,家庭菜園' && plain.asks.length === 1 && plain.asks[0].tail === '3つ', 'テーマがないときは、足りない分をなぞった気分の言葉で埋める', plain.out.join(' / '));
 }
+
+console.log('■ 5周目のレビューで見つけた点');
+{
+  const m = (...ns) => ns.map((name) => ({ name, emoji: '' }));
+  // 言葉と、その先の言葉を囲む（商店街 ＋ 理想の商店街）: 同じ言葉を2回ならべない
+  const twice = new Set();
+  const pairs = [['商店街', '理想の商店街'], ['作文', '作文のひみつ'], ['お店やさん', 'お店やさんの思い出'], ['ひらめき', 'ひらめき占い'], ['居酒屋', 'お金をかけずに居酒屋'], ['温泉', '雪の日の温泉'], ['理想の商店街', '商店街のひみつ'], ['雪の日の温泉', '温泉']];
+  for (let i = 0; i < 40; i++) for (const [a, b] of pairs) for (const theme of ['', '商店街の夏祭りの企画']) {
+    const r = seedFuse(m(a, b), theme);
+    const base = a.length < b.length ? a : b;
+    const all = `${r.name}${r.desc}`;
+    // 名前に、もとの言葉が（長い名前の一部としてではなく）2回出ていないこと。説明に「「商店街」から「商店街」へ」のような形がないこと
+    if (r.name.split(base).length > 2 || new RegExp(`「${base}」[^「」]*「${base}」`).test(all) || /にを重ね/.test(all)) twice.add(`${a}＋${b} → ${r.name}：${r.desc}`);
+  }
+  check(twice.size === 0, '言葉とその先の言葉を囲んでも、同じ言葉を2回ならべない', [...twice].slice(0, 2).join(' / '));
+  const narrow = seedFuse(m('商店街', '理想の商店街'), '商店街の夏祭りの企画');
+  check(narrow.name.includes('理想の商店街') && narrow.desc.includes('「商店街」') && narrow.desc.includes('「理想の商店街」'), '言葉とその先の言葉を囲むと、その先の言葉にしぼった案になる', `${narrow.name}：${narrow.desc}`);
+  const three = new Set();
+  for (let i = 0; i < 40; i++) {
+    const r = seedFuse(m('サプライズ', 'うれし泣き', 'サプライズカレンダー'), 'x');
+    if (/「サプライズ」.*「サプライズ」/.test(r.desc) || !r.desc.includes('「サプライズカレンダー」')) three.add(r.desc);
+  }
+  check(three.size === 0, '3つ囲んだとき、同じ言葉を「も足して」にもう一度書かない（長い名前のほうを書く）', [...three][0]);
+
+  // 「こと」「もの」「いつ」だけでは、辞書全体から言葉を選ばない
+  const odd = [];
+  for (const text of ['やってみたいこと', 'いつ始めるか', '業務で使うもの']) {
+    if (themeReadable(text)) odd.push(`${text}: 読めたことになっている`);
+    const got = seedGuide({ text, n: 4 }).map((o) => o.name);
+    const words = got.filter((nm) => CONCEPTS.has(nm));
+    if (words.length) odd.push(`${text} → ${words.join('・')}`);
+    const swiped = [];
+    for (let i = 0; i < 20; i++) swiped.push(...seedSpawn(['旅'], 3, [], text).map((o) => o.name));
+    if (swiped.some((nm) => !WORDS.has(nm))) odd.push(`${text}: なぞった言葉が出ない`);
+  }
+  check(odd.length === 0, '「こと」「もの」「いつ」だけの文は、読み取れなかったことにして、関係のない言葉を出さない', odd.slice(0, 2).join(' / '));
+  check(themeReadable('行ける場所') && themeReadable('冬にひとりで楽しめること'), '場所の指定や、ジャンルの言葉がある文は、今までどおり読める');
+  const place = seedGuide({ text: '行ける場所', focus: '温泉', n: 3 }).map((o) => o.name);
+  check(place.some((nm) => WORDS.get(nm)?.kind === 'p'), '言葉に「行ける場所」と指示すると、場所の言葉が出る', place.join(' / '));
+  const talk = seedGuide({ text: '部下との1on1で話すこと', n: 4 }).map((o) => o.name);
+  check(themeReadable('部下との1on1で話すこと') && talk.includes('質問') && !talk.some((nm) => ['バレーボール', '洗たく', 'スキー', 'お弁当づくり'].includes(nm)), '「部下との1on1で話すこと」から、話すことに近い言葉が出る', talk.join(' / '));
+
+  const shop = seedGuide({ text: '歓送迎会のお店えらび', n: 4 }).map((o) => o.name);
+  check(!shop.includes('お店やさん') && !shop.includes('職人') && shop.includes('居酒屋'), '「お店えらび」を、商売の話（お店やさん・職人）と読まない', shop.join(' / '));
+  check(seedGuide({ text: 'お店を開きたい', n: 4 }).map((o) => o.name).includes('お店やさん'), '「お店を開きたい」は、今までどおり商売の話として読む');
+  check(seedGuide({ text: '引っ越しの挨拶の品', n: 4 }).map((o) => o.name).includes('手みやげ'), '「挨拶の品」から、手みやげに近い言葉が出る');
+
+  // 長いカタカナ語の一部を、別の言葉として読まない
+  const copy = seedGuide({ text: '新商品のキャッチコピー', n: 4 }).map((o) => o.name);
+  check(!copy.includes('キャッチ') && !copy.includes('ドッジボール'), '「キャッチコピー」から「キャッチ」「ドッジボール」を出さない', copy.join(' / '));
+  const ice = seedGuide({ text: '会議のアイスブレイク', n: 4 }).map((o) => o.name);
+  check(!ice.includes('アイス') && ice.includes('会議'), '「アイスブレイク」から「アイス」を出さない', ice.join(' / '));
+  const cake = seedGuide({ text: 'クリスマスケーキを作りたい', n: 4 }).map((o) => o.name);
+  check(cake.includes('クリスマス') || cake.includes('ケーキ'), '「クリスマスケーキ」のように、辞書の言葉が並んだカタカナ語は今までどおり読める', cake.join(' / '));
+  check(seedGuide({ text: 'チョコケーキ', n: 3 }).map((o) => o.name).includes('ケーキ'), '「チョコケーキ」の「ケーキ」（語のおしり）は読める');
+
+  // 1文字の手がかりを、別の意味の言葉に当てない
+  const wrong = [];
+  for (const [text, focus, bad] of [['安心して出せるもの', 'アイス', 'お金をかけずに'], ['不安を減らしたい', '転職', 'お金をかけずに'], ['短歌にしたい', '桜', '5分だけ'], ['自分で選びたい', 'プレゼント', '手づくりで'],
+    ['友人の結婚式で', 'スピーチ', '友だちと'], ['猫が好きな人に', 'プレゼント', 'ペットと'], ['工夫したい', 'お弁当', '大切な人と'], ['日帰りで', '温泉', '仕事のあとに'], ['夜景が見たい', 'ドライブ', '真夜中に']]) {
+    for (let i = 0; i < 10; i++) for (const o of seedGuide({ text, focus, n: 3 })) if (o.name.startsWith(bad)) wrong.push(`${text} → ${o.name}`);
+  }
+  check(wrong.length === 0, '「安心」「短歌」「友人の」「猫が」「工夫」を、条件（お金をかけずに・5分だけ…）と読まない', [...new Set(wrong)].slice(0, 2).join(' / '));
+  const right = [['もっと安く', '温泉', 'お金をかけずに温泉'], ['友だちと行くなら', '温泉', '友だちと温泉'], ['短時間で', '料理', '5分だけ料理'], ['仕事帰りに', '居酒屋', '仕事のあとに居酒屋'], ['猫と遊ぶ', 'おうち', 'ペットとおうち']]
+    .filter(([text, focus, want]) => !seedGuide({ text, focus, n: 3 }).some((o) => o.name === want)).map(([text]) => text);
+  check(right.length === 0, '「もっと安く」「友だちと」「短時間で」などの条件は、今までどおり読める', right.join(' / '));
+
+  // 内蔵AIの頼む文: テーマがあるときは、文の頭でテーマを伝え、最初の案の題名をテーマにする
+  const crystal = async (theme, variant, answer) => {
+    const b = new Brain();
+    b.mode = 'llm';
+    let asked = '';
+    b._chat = async (prompt) => { asked = prompt.at(-1).content; return answer; };
+    const res = await b.crystallize({ summary: `【テーマ】\n・${theme}`, names: ['ピザ', '夜景'], theme, variant });
+    return { ...res, asked };
+  };
+  const ai = '夜景ピザバーを企画しよう！\n夜景を見ながら、色々な味のピザをシェアして楽しむ集まりを提案したいです。';
+  const c0 = await crystal('歓送迎会のお店えらび', 0, ai);
+  check(c0.title === '歓送迎会のお店えらび' && c0.wish.startsWith('テーマは「歓送迎会のお店えらび」です。') && c0.wish.endsWith('提案したいです。') && c0.asked.startsWith('テーマ: 歓送迎会のお店えらび'),
+    '内蔵AIでテーマがあるとき、頼む文の頭でテーマを伝え、最初の案の題名をテーマにする', `${c0.title}／${c0.wish}`);
+  const c1 = await crystal('歓送迎会のお店えらび', 1, ai);
+  check(c1.title === '夜景ピザバーを企画しよう！' && c1.wish.startsWith('テーマは「'), '「別の案にする」からは、AIのつけた題名にする（文の頭のテーマは残す）', c1.title);
+  const c2 = await crystal('歓送迎会のお店えらび', 0, 'お店えらびの相談\n歓送迎会のお店えらびについて、夜景の見えるピザの店を候補に考えたいです。');
+  check(!c2.wish.startsWith('テーマは') && c2.wish.includes('歓送迎会のお店えらび'), 'AIの文にテーマが入っていれば、頭に重ねて書かない', c2.wish);
+  const c3 = await crystal('', 0, ai);
+  check(c3.title === '夜景ピザバーを企画しよう！' && !c3.wish.includes('テーマ') && c3.asked.startsWith('イメージの断片'), 'テーマがないときは、今までどおり');
+
+  check(wishForm('夜景が見えるお店も候補に考えています。') === '夜景が見えるお店も候補に考えています。', '「〜しています。」で終わる答えを「〜していたいです。」にしない');
+
+  // 内蔵AIのひとこと指示: AIが答えたあとは、足りない分を辞書の言葉で埋めない
+  const guided = async (answers) => {
+    const b = new Brain();
+    b.mode = 'llm';
+    b._items = async (prompt, n, avoid, onItem) => { answers.forEach(onItem); return answers; };
+    const out = [];
+    await b.guide({ text: '新商品のキャッチコピー', around: [], avoid: [], n: 4 }, (it) => out.push(it.name));
+    return out;
+  };
+  const g3 = await guided([{ emoji: '✨', name: 'ひとことで伝わる' }, { emoji: '🎯', name: 'だれに届ける' }, { emoji: '🗣️', name: '声に出したくなる' }]);
+  check(g3.length === 3, '内蔵AIのひとこと指示で、AIの答えが足りなくても辞書の言葉をまぜない', g3.join(' / '));
+  const g0 = await guided([]);
+  check(g0.length === 4, 'AIが1つも答えられなかったときは、辞書の言葉で出す', g0.join(' / '));
+}
 if (problems.length) { console.log(`\n直すところ ${problems.length}件`); process.exit(1); }
 console.log('\n問題なし');

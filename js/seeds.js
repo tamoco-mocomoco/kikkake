@@ -538,13 +538,39 @@ const FUSE_THEMED = [
 /** @param {string} [theme] テーマがあるときは、テーマからそれにくい形だけを使う */
 export function seedFuse(members, theme = '') {
   const chips = members.map((m) => CHIP_BY_NAME.get(m.name)).filter(Boolean);
-  const things = members.filter((m) => !CHIP_BY_NAME.has(m.name)).map((m) => core(m.name));
+  // 「商店街」と「理想の商店街」のように、核にすると同じ言葉になるものは1つにまとめる（「商店街のあとに商店街」にしない）
+  const sets = new Map(); // 核の言葉 → { core, names: もとの名前 }
+  for (const m of members) {
+    if (CHIP_BY_NAME.has(m.name)) continue;
+    const c = core(m.name);
+    const g = sets.get(c.text) || { core: c, names: [] };
+    if (!g.names.includes(m.name)) g.names.push(m.name);
+    sets.set(c.text, g);
+  }
+  const things = [...sets.values()].map((g) => g.core);
+  // まとめたときに名前から落ちた、もとの長い名前（説明のほうに書く）
+  const folded = [...sets.values()].filter((g) => g.names.length > 1).flatMap((g) => g.names.filter((nm) => nm !== g.core.text));
   const extra = (rest) => rest.map((x) => `「${x}」`).join('');
   const tail = () => {
     const q = freshFirst(QUESTIONS, (x) => `q:${x}`)[0];
     touch(`q:${q}`);
     return q;
   };
+
+  if (things.length < 2 && folded.length) {
+    // 囲んだ言葉が、どれも同じ言葉から出たもの
+    const g = [...sets.values()][0];
+    const x = g.core.text;
+    const cond = chips.map((c) => c.name);
+    const also = cond.length ? `${extra(cond.slice(0, 3))}も足して。` : '';
+    if (g.names.includes(x)) {
+      // もとの言葉と、その先の言葉（商店街 ＋ 理想の商店街）→ その先の言葉にしぼる
+      const [first, ...more] = folded;
+      const name = len(first) <= 13 ? `${first}の案` : first;
+      return { emoji: '🔎', name: [...name].slice(0, 16).join(''), desc: `「${x}」を「${first}」にしぼって考える。${more.length ? `${extra(more.slice(0, 2))}も足して。` : ''}${also}${tail()}` };
+    }
+    return { emoji: '🤝', name: `${x}の合わせ技`, desc: `${folded.slice(0, 3).map((nm) => `「${nm}」`).join('と')}を合わせて、「${x}」を考える。${also}${tail()}` };
+  }
 
   if (things.length < 2) {
     const x = things[0]?.text || members[0].name;
@@ -568,7 +594,7 @@ export function seedFuse(members, theme = '') {
   const hit = order.find((c) => len(c.p.name(c.a, c.b)) <= 15) || order[0];
   touch(hit.p.id);
   let desc = hit.p.lead(hit.a, hit.b);
-  const rest = [...things.slice(2).map((t) => t.text), ...chips.map((c) => c.name)];
+  const rest = [...things.slice(2).map((t) => t.text), ...folded, ...chips.map((c) => c.name)];
   if (rest.length) desc += `${extra(rest.slice(0, 3))}も足して。`;
   return { emoji: hit.p.emoji, name: [...hit.p.name(hit.a, hit.b)].slice(0, 16).join(''), desc: desc + (hit.p.ask || tail()) };
 }
@@ -695,7 +721,9 @@ const STYLE_CUES = [
 // 辞書にない言い回し → 近い辞書の言葉（「企画のネタ」→ ひらめき・発明 …）
 const WORD_CUES = [
   [/企画|アイデア|ネタ|プロジェクト|新規|発想/, ['ひらめき', '発明', 'プレゼン', 'コンテスト']],
-  [/副業|ビジネス|事業|起業|商売|お店/, ['お店やさん', '会社', '職人']],
+  [/副業|ビジネス|事業|起業|商売|開業|出店|お店を(?:開|始|出|やり|持)|店を(?:開|始|出|やり|持)/, ['お店やさん', '会社', '職人']],
+  // 「お店えらび」は、食事や集まりの店を探す話（商売の話ではない）
+  [/お店(?:えらび|選び|さがし|探し)|店(?:えらび|選び|さがし|探し)|お店を(?:えら|選|さが|探|決|予約)|店を(?:えら|選|さが|探|決|予約)|飲み会|食事会|ランチ会|会食|二次会/, ['居酒屋', 'メニュー', 'ごちそう', '鍋', 'お酒', '喫茶店', '乾杯']],
   [/ブログ|記事|文章|エッセイ|書きたい|書くこと/, ['作文', '日記', '新聞']],
   [/発表|スピーチ|プレゼン(?!ト)/, ['プレゼン', '会議']],
   [/送別|歓迎会|歓送迎|忘年会|新年会|宴会|パーティ|余興|出し物|打ち上げ|懇親|幹事/, ['乾杯', 'クイズ', 'カラオケ', '手品', '合唱', 'スピーチ', 'サプライズ', '花束']],
@@ -708,17 +736,21 @@ const WORD_CUES = [
   [/論文|卒論|レポート|題材|研究テーマ|課題/, ['研究', '図書館', '観察', '実験', '仮説', '質問', 'ノート', '発表']],
   [/カフェ|喫茶/, ['喫茶店', 'コーヒー', 'ケーキ', 'メニュー']],
   [/人前|話すのが|話し方|会話|雑談|自己紹介/, ['スピーチ', 'おしゃべり', '自己紹介', '緊張']],
+  [/1on1|１on１|ワンオンワン|面談|面接|ヒアリング|聞くこと|聞きたいこと|話すこと|伝えること|引き継ぎ|引継ぎ|アイスブレイク|打ち合わせ|打合せ|ミーティング/i, ['質問', 'メモ', '相談', '目標', 'おしゃべり', '会議']],
+  [/キャッチコピー|キャッチフレーズ|コピーを|コピーの|ネーミング|名前を(?:つけ|考え)|宣伝|広告|販促|チラシ|ポスター/, ['ひらめき', '合言葉', 'ことば', 'あだ名', '作文', '新聞']],
+  [/買うもの|買いたい|買い出し|買い物|ショッピング/, ['買いもの', 'おみやげ', 'メモ']],
+  [/挨拶の品|あいさつの品|手土産|手みやげ|お礼の品|お返し|差し入れ|お中元|お歳暮|お土産/, ['手みやげ', 'おかし', 'クッキー', 'せっけん', 'おみやげ', 'あいさつ']],
 ];
 const WILD_CUE = /逆|反対|ちがう|違う|別の|変な|へんな|意外|おもしろ|面白|ありえない/;
 // 条件の言い回し → 具体化の言葉（「もっと安く」→ お金をかけずに）
 const COND_CUES = [
-  [/安|お金|無料|節約|予算|[0-9０-９千万]円|円(まで|以内|以下)/, 'お金をかけずに'], [/手軽|かんたん|簡単|気軽|スマホ/, 'スマホひとつで'], [/ゆっくり|のんびり/, 'ゆっくり'], [/こっそり|内緒/, 'こっそり'],
-  [/みんな|大勢|巻きこ/, 'みんなを巻きこんで'], [/手づくり|手作り|自分で/, '手づくりで'], [/初心者|はじめて|初めて|ゼロ/, 'ゼロから'],
+  [/安[くいめさ]|安上が|安あが|格安|割安|安価|お金|無料|節約|予算|[0-9０-９千万]円|円(まで|以内|以下)/, 'お金をかけずに'], [/手軽|かんたん|簡単|気軽|スマホ/, 'スマホひとつで'], [/ゆっくり|のんびり/, 'ゆっくり'], [/こっそり|内緒/, 'こっそり'],
+  [/みんな|大勢|巻きこ/, 'みんなを巻きこんで'], [/手づくり|手作り|自分で作|自作/, '手づくりで'], [/初心者|はじめて|初めて|ゼロ/, 'ゼロから'],
   // 「ひとり5000円」「一人あたり」「ひとり分」は、1人ぶんの量の話。ひとりでやる、という意味ではない
-  [/(?:ひとり|一人|ソロ)(?![\s　]*(?:[0-9０-９一二三四五六七八九十百千万数何]|あたり|当たり|当り|につき|ずつ|分|頭))/, 'ひとりで'], [/子ども|子供|こども/, '子どもと'], [/家族/, '家族と'], [/友/, '友だちと'], [/ペット|犬|猫/, 'ペットと'],
-  [/祖父|祖母|おじいちゃん|おばあちゃん/, '祖父母と'], [/恋人|夫|妻|パートナー|大切な人/, '大切な人と'], [/近所/, 'ご近所さんと'],
-  [/週末|休日|土日/, '今度の週末に'], [/朝/, '朝いちばんに'], [/夜/, '真夜中に'], [/雨/, '雨の日に'], [/短|すぐ|5分|すきま|スキマ/, '5分だけ'],
-  [/毎日|習慣|続け/, '毎日すこしずつ'], [/仕事のあと|帰り/, '仕事のあとに'], [/家で|おうち|室内|インドア/, '家の中で'], [/オンライン|リモート|ネット/, 'オンラインで'],
+  [/(?:ひとり|一人|ソロ)(?![\s　]*(?:[0-9０-９一二三四五六七八九十百千万数何]|あたり|当たり|当り|につき|ずつ|分|頭))/, 'ひとりで'], [/子ども|子供|こども/, '子どもと'], [/家族/, '家族と'], [/(?:友だち|友達|友人|仲間)(?:と|で|どうし|同士)/, '友だちと'], [/ペット|[犬猫]と|愛犬|愛猫/, 'ペットと'],
+  [/祖父|祖母|おじいちゃん|おばあちゃん/, '祖父母と'], [/恋人|(?<![工丈])夫|妻|パートナー|大切な人/, '大切な人と'], [/近所/, 'ご近所さんと'],
+  [/週末|休日|土日/, '今度の週末に'], [/朝/, '朝いちばんに'], [/夜(?!景)/, '真夜中に'], [/雨/, '雨の日に'], [/短[くいめ]|短時間|手短|すぐ(?!れ)|5分|すきま|スキマ/, '5分だけ'],
+  [/毎日|習慣|続け/, '毎日すこしずつ'], [/仕事のあと|(?<!日)帰り(?:に|道|がけ)|仕事帰り|会社帰り|学校帰り/, '仕事のあとに'], [/家で|おうち|室内|インドア/, '家の中で'], [/オンライン|リモート|ネット/, 'オンラインで'],
   [/笑|わら|おもしろ|面白/, 'わらえる感じで'], [/ほっと|癒|リラックス|落ち着/, 'ほっとする感じで'], [/感動|泣/, 'じーんとくる感じで'], [/驚|びっくり|サプライズ/, 'びっくりさせたい'],
   [/まじめ|真剣|本気/, 'まじめに'], [/かっこ/, 'かっこよく'], [/なつかし|懐かし|レトロ/, 'なつかしく'], [/にぎやか|派手|盛り上/, 'にぎやかに'], [/シンプル|ミニマル/, 'シンプルに'],
 ];
@@ -726,13 +758,31 @@ const KANJI = /\p{sc=Han}/u;
 const HIRA_ONLY = /^[\p{sc=Hiragana}ー]+$/u;
 const KANA_ONLY = /^[\p{sc=Hiragana}\p{sc=Katakana}ー]+$/u;
 const AFTER_NOUN = /^[とのをがはにでもへや、。！？!?\s　]/;
+const KATA_ONLY = /^[\p{sc=Katakana}ー]+$/u;
+const KATA_RUN_END = /[\p{sc=Katakana}ー]+$/u;
+const KATA_RUN_START = /^[\p{sc=Katakana}ー]+/u;
+
+/**
+ * カタカナの言葉が、もっと長いカタカナ語の一部になっていない場所を探す（なければ -1）。
+ * 「キャッチコピー」の「キャッチ」、「アイスブレイク」の「アイス」は別の言葉。
+ * 「チョコケーキ」の「ケーキ」のように語のおしりにあるときと、「クリスマスケーキ」のように残りも辞書の言葉のときは拾う
+ */
+function kataAt(rest, n) {
+  for (let i = rest.indexOf(n); i >= 0; i = rest.indexOf(n, i + 1)) {
+    const left = (rest.slice(0, i).match(KATA_RUN_END) || [''])[0];
+    const right = (rest.slice(i + n.length).match(KATA_RUN_START) || [''])[0];
+    if (!right && (!left || len(n) >= 3)) return i;
+    if ((!left || WORDS.has(left)) && (!right || WORDS.has(right))) return i;
+  }
+  return -1;
+}
 
 /** 文章にふくまれている辞書の言葉を、長いものから拾う */
 function wordsIn(text) {
   const found = [];
   let rest = text;
   for (const n of WORD_NAMES) {
-    const i = rest.indexOf(n);
+    const i = KATA_ONLY.test(n) ? kataAt(rest, n) : rest.indexOf(n);
     if (i < 0) continue;
     // 「から」「あわ」のような短いひらがなは、文の一部に誤って当たりやすい
     if (len(n) <= 3 && HIRA_ONLY.test(n) && !CONCEPTS.has(n)) continue;
@@ -770,11 +820,15 @@ function readText(text = '') {
   };
 }
 
-/** AIなしで、この文から話題（言葉・ジャンル・種類）を読み取れるか。読み取れないテーマは、なぞっても反映できない */
+/** AIなしで、この文から話題（言葉・ジャンル・場所や人の指定）を読み取れるか。読み取れないテーマは、なぞっても反映できない。「こと」「もの」「いつ」だけでは、話題は分からない */
 export function themeReadable(text = '') {
   const read = readText(text);
-  return read.hits.length > 0 || read.domains.length > 0 || read.kinds.size > 0;
+  return read.hits.length > 0 || read.domains.length > 0 || narrowKinds(read).length > 0;
 }
+
+// 種類の指定のうち、それだけで話題になるもの（場所・人・気持ち）。「こと」「もの」「とき」は、どんな話題にも付く
+const BROAD_KINDS = new Set(['a', 't', 'e']);
+const narrowKinds = (read) => [...read.kinds].filter((k) => !BROAD_KINDS.has(k));
 
 /** 文章の手がかりに合う言葉 → 点数 */
 function poolFor(read, withHits = false) {
@@ -784,7 +838,10 @@ function poolFor(read, withHits = false) {
   // 読みかえた言葉は、それ自体が話題の言葉なので、つながりの先の言葉より先に出す
   if (!withHits) for (const w of read.cued) bump(w.name, 10);
   for (const d of read.domains) for (const n of DOMAINS[d]) bump(n, 2);
-  if (read.kinds.size) for (const c of CONCEPTS.values()) if (read.kinds.has(c.kind)) bump(c.name, 1); // 「場所」「こと」などの指定
+  // 「場所」「こと」などの指定。「こと」「もの」「いつ」は広すぎるので、話題の手がかり（言葉・ジャンル）がないときは、これだけで辞書全体から選ばない
+  // （「部下との1on1で話すこと」の「こと」だけで「バレーボール」「洗たく」が出てしまう）
+  const kinds = read.hits.length || read.domains.length ? [...read.kinds] : narrowKinds(read);
+  if (kinds.length) for (const c of CONCEPTS.values()) if (kinds.includes(c.kind)) bump(c.name, 1);
   for (const [name, s] of score) if (read.kinds.has(WORDS.get(name).kind)) score.set(name, s + 1.5);
   return score;
 }
@@ -819,6 +876,12 @@ export function seedGuide({ text = '', focus = null, around = [], n, avoid = [],
   const f = focus ? core(focus) : null;
   const fw = focus ? wordOf(focus) : null;
   const pool = poolFor(read);
+  // 手がかりが「こと」「もの」などの種類だけのとき: もとの言葉・近くの言葉につながるものの中から、その種類のものを選ぶ
+  if (read.kinds.size && !read.hits.length && !read.domains.length) {
+    for (const w of [fw, ...around.map(wordOf)]) {
+      if (w) for (const l of w.links) if (read.kinds.has(WORDS.get(l)?.kind)) pool.set(l, (pool.get(l) || 0) + 2);
+    }
+  }
   // もとの言葉・近くの言葉にもつながるものを上に
   if (fw) for (const l of fw.links) if (pool.has(l)) pool.set(l, pool.get(l) + 4);
   for (const a of around) { const w = wordOf(a); if (w) for (const l of w.links) if (pool.has(l) || !text) pool.set(l, (pool.get(l) || 0) + 1); }

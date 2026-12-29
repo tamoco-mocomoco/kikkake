@@ -231,6 +231,10 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
   transition: opacity .3s;
 }
 #hint:empty { opacity: 0; }
+/* 幅のせまいスマホでは、手引きの文を「…」で切らずに2行に折り返す */
+@media (max-width: 359px) {
+  #hint { width: max-content; white-space: normal; text-align: center; border-radius: 16px; line-height: 1.45; }
+}
 
 #dock {
   position: fixed; z-index: 5; left: 0; right: 0; bottom: 0;
