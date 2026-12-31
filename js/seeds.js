@@ -237,13 +237,31 @@ function twistable(name, kind) {
   return !/[のをがにでへ]/.test(name.slice(1, -1)) && !/[るうくすつむぐぶい？]$/.test(name);
 }
 
-/** 合体・つながり用に、長い名前を短い核にする */
+const NAME_MAX = 16; // 組み合わせてできる名前の長さ（AIの答えの上限と同じ）
+const CORE_MAX = 9; // 核の長さ。辞書でいちばん長い言葉（ジェットコースター など）がそのまま入る
+const splitter = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('ja', { granularity: 'word' }) : null;
+
+/** 長い名前を max 文字までに縮める。言葉の途中では切らず、切れ目で止める（切れ目がなければ「…」をつける） */
+function shorten(name, max) {
+  if (len(name) <= max) return name;
+  let out = '';
+  for (const { segment } of splitter ? splitter.segment(name) : []) {
+    if (len(out + segment) > max) break;
+    out += segment;
+  }
+  const kept = out.replace(/[\sのをがにへでとはも×・、。]+$/, '');
+  // 「すすめたく｜なる」のように、かなが続いている所で切れるなら、続きがあると分かるように「…」をつける
+  const broken = kept === out && /[ぁ-ん]$/.test(out) && /^[ぁ-ん]/.test(name.slice(out.length));
+  return len(kept) >= 2 && !broken ? kept : `${[...name].slice(0, max - 1).join('')}…`;
+}
+
+/** 合体・つながり用に、長い名前を短い核にする。辞書の言葉は長くてもそのまま使う（「ジェットコー」のように切らない） */
 function core(name) {
   const w = WORDS.get(name);
-  if (w && len(name) <= 7) return { text: name, kind: w.kind };
+  if (w) return { text: name, kind: w.kind };
   const b = baseOf(name);
-  if (b && len(b.name) <= 7) return { text: b.name, kind: b.kind };
-  return { text: len(name) <= 7 ? name : [...name].slice(0, 6).join(''), kind: w?.kind || '?' };
+  if (b) return { text: b.name, kind: b.kind };
+  return { text: shorten(name, CORE_MAX), kind: '?' };
 }
 
 // ---------- 近さ ----------
@@ -535,6 +553,9 @@ const FUSE_THEMED = [
   ['⚖️', (a, b) => `${a}か${b}か`, (a, b) => `「${a}」と「${b}」、どちらが合うかをくらべる。`, '決め手は何？'],
 ].map(([emoji, name, lead, ask], i) => ({ id: `h${i}`, emoji, name, lead, ask }));
 
+// 長い言葉どうしのとき（「ジェットコースター×メリーゴーラウンド」で19文字）
+const FUSE_LONG = { id: 'long', emoji: '🤝', name: (a, b) => `${a}×${b}`, lead: (a, b) => `「${a}」と「${b}」をひとつにまとめる案。`, ask: 'どちらを先にする？' };
+
 /** @param {string} [theme] テーマがあるときは、テーマからそれにくい形だけを使う */
 export function seedFuse(members, theme = '') {
   const chips = members.map((m) => CHIP_BY_NAME.get(m.name)).filter(Boolean);
@@ -567,7 +588,7 @@ export function seedFuse(members, theme = '') {
       // もとの言葉と、その先の言葉（商店街 ＋ 理想の商店街）→ その先の言葉にしぼる
       const [first, ...more] = folded;
       const name = len(first) <= 13 ? `${first}の案` : first;
-      return { emoji: '🔎', name: [...name].slice(0, 16).join(''), desc: `「${x}」を「${first}」にしぼって考える。${more.length ? `${extra(more.slice(0, 2))}も足して。` : ''}${also}${tail()}` };
+      return { emoji: '🔎', name: shorten(name, NAME_MAX), desc: `「${x}」を「${first}」にしぼって考える。${more.length ? `${extra(more.slice(0, 2))}も足して。` : ''}${also}${tail()}` };
     }
     return { emoji: '🤝', name: `${x}の合わせ技`, desc: `${folded.slice(0, 3).map((nm) => `「${nm}」`).join('と')}を合わせて、「${x}」を考える。${also}${tail()}` };
   }
@@ -577,7 +598,7 @@ export function seedFuse(members, theme = '') {
     const cond = chips.map((c) => c.name);
     const make = chips.find((c) => c.cat === 'make');
     const name = make ? `${x}${make.particle}${make.name}` : `${cond[0] || ''}${x}`;
-    return { emoji: make?.emoji || pick(['✨', '💡', '🪄']), name: [...name].slice(0, 16).join(''), desc: `「${x}」に${extra(cond)}を重ねてみる。${tail()}` };
+    return { emoji: make?.emoji || pick(['✨', '💡', '🪄']), name: shorten(name, NAME_MAX), desc: `「${x}」に${extra(cond)}を重ねてみる。${tail()}` };
   }
 
   const [A, B] = things;
@@ -591,12 +612,13 @@ export function seedFuse(members, theme = '') {
   const order = freshFirst([...cands, ...any], (c) => c.p.id);
   const typedAt = order.slice(0, 8).findIndex((c) => cands.includes(c));
   if (typedAt > 0 && Math.random() < 0.6) order.unshift(...order.splice(typedAt, 1));
-  const hit = order.find((c) => len(c.p.name(c.a, c.b)) <= 15) || order[0];
+  // 長い言葉どうしで、どの形にも入らないときは、いちばん短い形にする（言葉の途中では切らない）
+  const hit = order.find((c) => len(c.p.name(c.a, c.b)) <= NAME_MAX) || { p: FUSE_LONG, a: A.text, b: B.text };
   touch(hit.p.id);
   let desc = hit.p.lead(hit.a, hit.b);
   const rest = [...things.slice(2).map((t) => t.text), ...folded, ...chips.map((c) => c.name)];
   if (rest.length) desc += `${extra(rest.slice(0, 3))}も足して。`;
-  return { emoji: hit.p.emoji, name: [...hit.p.name(hit.a, hit.b)].slice(0, 16).join(''), desc: desc + (hit.p.ask || tail()) };
+  return { emoji: hit.p.emoji, name: hit.p.name(hit.a, hit.b), desc: desc + (hit.p.ask || tail()) };
 }
 
 // ---------- つなぐ: 関係のひとこと ----------
@@ -852,7 +874,7 @@ const ranked = (score) => freshFirst([...score.keys()], (x) => `w:${x}`).sort((a
 /** 2つの言葉を、種類に合う形でひとつの名前にする（もと x に y を足す） */
 function blend(x, y) {
   const table = (LEAPS[x.kind] || LEAP_DEFAULT)[y.kind] || LEAP_DEFAULT[y.kind] || [(a, b) => `${b}と${a}`];
-  return shuffled(table).map((f) => f(x.text, y.text)).find((nm) => len(nm) <= 14) || null;
+  return shuffled(table).map((f) => f(x.text, y.text)).find((nm) => len(nm) <= NAME_MAX) || null;
 }
 
 const wordOf = (name) => WORDS.get(name) || baseOf(name);
@@ -868,7 +890,7 @@ export function seedGuide({ text = '', focus = null, around = [], n, avoid = [],
   const taken = new Set([...avoid, text, focus, ...lineage].filter(Boolean).map(norm));
   const out = [];
   const add = (emoji, nm) => {
-    if (!nm || len(nm) > 14 || taken.has(norm(nm))) return false;
+    if (!nm || len(nm) > NAME_MAX || taken.has(norm(nm))) return false;
     taken.add(norm(nm));
     out.push({ emoji, name: nm });
     return true;
@@ -895,7 +917,7 @@ export function seedGuide({ text = '', focus = null, around = [], n, avoid = [],
     },
     hit() { // 指示に出てきた言葉そのもの。もとの言葉があるときは、それと組み合わせる
       for (const w of read.hits) {
-        if (f) { if (f.text !== w.name && add(w.emoji, blend(f, { text: len(w.name) <= 7 ? w.name : core(w.name).text, kind: w.kind }))) return true; }
+        if (f) { if (f.text !== w.name && add(w.emoji, blend(f, { text: w.name, kind: w.kind }))) return true; }
         else if (add(w.emoji, w.name)) return true;
       }
       return false;
@@ -955,7 +977,7 @@ export function seedAround({ name, around = [], n, avoid = [], lineage = [] }) {
   const taken = new Set([...avoid, name, ...lineage].map(norm));
   const out = [];
   const add = (emoji, nm) => {
-    if (!nm || len(nm) > 14 || taken.has(norm(nm))) return false;
+    if (!nm || len(nm) > NAME_MAX || taken.has(norm(nm))) return false;
     taken.add(norm(nm));
     out.push({ emoji, name: nm });
     return true;

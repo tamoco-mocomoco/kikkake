@@ -422,5 +422,40 @@ console.log('■ 5周目のレビューで見つけた点');
   const g0 = await guided([]);
   check(g0.length === 4, 'AIが1つも答えられなかったときは、辞書の言葉で出す', g0.join(' / '));
 }
+// ---------- 長い言葉 ----------
+console.log('■ 長い言葉（途中で切らない）');
+{
+  const LONG = [...WORDS.keys()].filter((n) => len(n) > 7);
+  const mates = [...LONG, '温泉', 'ギター', 'ご来光', 'お弁当づくり'];
+  const cut = new Set(), over = new Set();
+  // 長い言葉の頭5文字があるのに、その言葉も、同じ頭を持つ別の言葉も入っていなければ、途中で切れている
+  const look = (nm) => {
+    for (const w of LONG) {
+      const head = [...w].slice(0, 5).join('');
+      if (nm.includes(head) && ![...WORDS.keys()].some((k) => k.startsWith(head) && nm.includes(k))) cut.add(nm);
+    }
+  };
+  for (const w of LONG) for (const o of mates) {
+    if (w === o) continue;
+    for (const theme of ['', '休日の遊び']) {
+      const f = seedFuse([{ name: w }, { name: o }], theme);
+      look(f.name); look(f.desc);
+      if (len(f.name) > 19) over.add(f.name);
+      if (!f.desc.includes(`「${w}」`)) cut.add(`${w} → ${f.desc}`);
+    }
+    for (const nm of [...seedAround({ name: w, around: [o, '家族と'], n: 3 }), ...seedGuide({ text: `${o}も足したい、もっと安く`, focus: w, n: 3 })].map((x) => x.name)) {
+      look(nm);
+      if (len(nm) > 16) over.add(nm);
+    }
+  }
+  check(LONG.includes('ジェットコースター') && cut.size === 0, '「ジェットコースター」のような長い言葉を、囲んでも混ぜても途中で切らない', [...cut].slice(0, 3).join(' / '));
+  check(over.size === 0, '長い言葉を組み合わせても、名前が長くなりすぎない', [...over].slice(0, 3).join(' / '));
+  const chip = ['お金をかけずに', '物語にする'].map((c) => seedFuse([{ name: 'ジェットコースター' }, { name: c }]).name);
+  check(chip.every((nm) => nm.includes('ジェットコースター')), '長い言葉に条件を重ねても、言葉がそのまま残る', chip.join(' / '));
+  check(seedGuide({ text: 'もっと安く', focus: 'ジェットコースター', n: 3 }).some((o) => o.name === 'お金をかけずにジェットコースター'), '長い言葉に「もっと安く」と指示しても、条件がつく');
+  // 辞書にない長い名前（AIがつけた名前など）は、言葉の切れ目で縮める
+  const free = seedFuse([{ name: 'オンラインセミナー運営スタッフ' }, { name: '温泉' }]);
+  check(!/オンラインセ(?!ミナー)/.test(free.name + free.desc), '辞書にない長い名前も、言葉の途中では切らない', `${free.name}／${free.desc}`);
+}
 if (problems.length) { console.log(`\n直すところ ${problems.length}件`); process.exit(1); }
 console.log('\n問題なし');
