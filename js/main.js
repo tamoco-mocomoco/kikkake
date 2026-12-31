@@ -1,7 +1,7 @@
 // キッカケ: なぞる・タップ・囲む・つなぐ・長押し で連想を育てるキャンバス
-import { Brain, MODELS, modelByKey } from './brain.js?v=18';
-import { qrSvg } from './qr.js?v=18';
-import { moodFromStroke, pick, pickDomain, relationText, themeReadable } from './seeds.js?v=18';
+import { Brain, MODELS, modelByKey } from './brain.js?v=19';
+import { qrSvg } from './qr.js?v=19';
+import { moodFromStroke, pick, pickDomain, relationText, themeReadable } from './seeds.js?v=19';
 
 const $ = (s) => document.querySelector(s);
 const stage = $('#stage');
